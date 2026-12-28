@@ -1,6 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <PreferenceCategory
+        android:key="pref_band7_maps_poc"
+        android:title="Band 7 Maps PoC">
+
+        <Preference
+            android:icon="@drawable/ic_watchface"
+            android:key="huawei_test_map_photo"
+            android:summary="Render 194x368 dark map, encode RGB565 RLE, upload via 27/08-27/09 &amp; measure speed"
+            android:title="Test Upload Map Photo (194x368)" />
+
+        <Preference
+            android:icon="@drawable/ic_warning"
+            android:key="huawei_restore_photo"
+            android:summary="Remove gbmap_* test frames while keeping your original Album photo"
+            android:title="Restore Original Photo Watch Face" />
+
+        <Preference
+            android:icon="@drawable/ic_notification"
+            android:key="huawei_test_tbt_notif"
+            android:summary="Send Google Maps TBT notification (02/01) then replace cleanly via 02/06"
+            android:title="Test TBT Notification Update (02/06)" />
+    </PreferenceCategory>
+
     <EditTextPreference
         android:icon="@drawable/ic_warning"
         android:key="debug_huawei_request"

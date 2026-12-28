@@ -159,11 +159,20 @@ android {
             }
         }
 
+        band7maps {
+            initWith debug
+            applicationIdSuffix ".band7maps"
+            versionNameSuffix "-band7maps"
+            minifyEnabled false
+            debuggable true
+            signingConfig signingConfigs.debug
+        }
+
         applicationVariants.all { variant ->
             variant.resValue "string", "applicationId", variant.applicationId
             buildGitChangelog()
 
-            if (variant.buildType.name == 'nightly' || variant.buildType.name == 'nopebble') {
+            if (variant.buildType.name == 'nightly' || variant.buildType.name == 'nopebble' || variant.buildType.name == 'band7maps') {
                 variant.outputs.all {
                     setVersionCodeOverride(getVersionCode())
                     //setVersionNameOverride(getGitHashShort())

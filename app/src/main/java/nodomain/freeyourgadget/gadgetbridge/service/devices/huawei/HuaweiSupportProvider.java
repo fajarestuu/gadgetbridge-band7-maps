@@ -245,6 +245,8 @@ public class HuaweiSupportProvider {
 
     protected HuaweiMusicManager huaweiMusicManager = new HuaweiMusicManager(this);
 
+    protected HuaweiPhotoFaceManager huaweiPhotoFaceManager = new HuaweiPhotoFaceManager(this);
+
     //TODO: we need only one instance of manager and all it services.
     protected HuaweiP2PManager huaweiP2PManager = new HuaweiP2PManager(this);
 
@@ -278,6 +280,10 @@ public class HuaweiSupportProvider {
 
     public HuaweiMusicManager getHuaweiMusicManager() {
         return huaweiMusicManager;
+    }
+
+    public HuaweiPhotoFaceManager getHuaweiPhotoFaceManager() {
+        return huaweiPhotoFaceManager;
     }
 
     public HuaweiSupportProvider(HuaweiBRSupport support) {
@@ -1077,6 +1083,15 @@ public class HuaweiSupportProvider {
                     break;
                 case HuaweiConstants.PREF_HUAWEI_DEBUG_REQUEST:
                     sendDebugRequest();
+                    break;
+                case HuaweiConstants.PREF_HUAWEI_TEST_MAP_PHOTO:
+                    huaweiPhotoFaceManager.startTestMapUpload();
+                    break;
+                case HuaweiConstants.PREF_HUAWEI_RESTORE_PHOTO:
+                    huaweiPhotoFaceManager.restoreOriginalPhotos();
+                    break;
+                case HuaweiConstants.PREF_HUAWEI_TEST_TBT_NOTIF:
+                    huaweiPhotoFaceManager.startTestTbtNotification();
                     break;
                 case ActivityUser.PREF_USER_STEPS_GOAL:
                     new SendFitnessGoalRequest(this).doPerform();

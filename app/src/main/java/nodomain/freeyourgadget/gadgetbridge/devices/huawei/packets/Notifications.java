@@ -52,6 +52,14 @@ public class Notifications {
         //        public static final int textList = 0x8C;
         //        public static final int textItem = 0x8D;
 
+        public static class AdditionalParams {
+            public boolean supportsRemoveSingle = false;
+            public String notificationKey = "";
+            public int notificationId = -1;
+            public String channelId = "";
+            public String category = "";
+        }
+
         public NotificationActionRequest(
                 ParamsProvider paramsProvider,
                 short notificationId,
@@ -61,6 +69,20 @@ public class Notifications {
                 String senderContent,
                 String bodyContent,
                 String sourceAppId
+        ) {
+            this(paramsProvider, notificationId, notificationType, encoding, titleContent, senderContent, bodyContent, sourceAppId, null);
+        }
+
+        public NotificationActionRequest(
+                ParamsProvider paramsProvider,
+                short notificationId,
+                byte notificationType,
+                int encoding,
+                String titleContent,
+                String senderContent,
+                String bodyContent,
+                String sourceAppId,
+                AdditionalParams addParams
         ) {
             super(paramsProvider);
 
@@ -104,6 +126,17 @@ public class Notifications {
 
             if (sourceAppId != null)
                 this.tlv.put(0x11, sourceAppId);
+
+            if (addParams != null) {
+                if (addParams.category != null && !addParams.category.isEmpty()) {
+                    this.tlv.put(0x12, addParams.category);
+                }
+                if (addParams.supportsRemoveSingle) {
+                    this.tlv.put(0x19, addParams.notificationKey != null ? addParams.notificationKey : "");
+                    this.tlv.put(0x1a, addParams.notificationId);
+                    this.tlv.put(0x1b, addParams.channelId != null ? addParams.channelId : "");
+                }
+            }
 
             this.complete = true;
         }
@@ -294,6 +327,34 @@ public class Notifications {
             this.tlv = new HuaweiTLV()
                     .put(0x01, !status);
 
+            this.complete = true;
+        }
+    }
+
+    public static class NotificationRemoveAction extends HuaweiPacket {
+        public static final byte id = 0x06;
+
+        public NotificationRemoveAction(
+                ParamsProvider paramsProvider,
+                byte msgType,
+                String sourceAppId,
+                String notificationKey,
+                int notificationId,
+                String notificationChannelId,
+                String notificationCategory
+        ) {
+            super(paramsProvider);
+            this.serviceId = Notifications.id;
+            this.commandId = id;
+            this.tlv = new HuaweiTLV()
+                    .put(0x01, msgType)
+                    .put(0x02, sourceAppId)
+                    .put(0x03, notificationKey != null ? notificationKey : "")
+                    .put(0x04, notificationId)
+                    .put(0x05, notificationChannelId != null ? notificationChannelId : "");
+            if (notificationCategory != null && !notificationCategory.isEmpty()) {
+                this.tlv.put(0x06, notificationCategory);
+            }
             this.complete = true;
         }
     }

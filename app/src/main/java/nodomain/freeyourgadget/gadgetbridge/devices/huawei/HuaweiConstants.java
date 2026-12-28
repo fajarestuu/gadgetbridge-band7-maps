@@ -94,6 +94,9 @@ public final class HuaweiConstants {
     public static final String PREF_HUAWEI_DND_LIFT_WRIST_TYPE = "dnd_lift_wrist_type"; // SharedPref for 0x01 0x1D
     public static final String PREF_HUAWEI_DEBUG_REQUEST = "debug_huawei_request";
     public static final String PREF_HUAWEI_CONTINUOUS_SKIN_TEMPERATURE_MEASUREMENT = "continuous_skin_temperature_measurement";
+    public static final String PREF_HUAWEI_TEST_MAP_PHOTO = "huawei_test_map_photo";
+    public static final String PREF_HUAWEI_RESTORE_PHOTO = "huawei_restore_photo";
+    public static final String PREF_HUAWEI_TEST_TBT_NOTIF = "huawei_test_tbt_notif";
 
     public static final String PKG_NAME = "com.huawei.devicegroupmanage";
 }

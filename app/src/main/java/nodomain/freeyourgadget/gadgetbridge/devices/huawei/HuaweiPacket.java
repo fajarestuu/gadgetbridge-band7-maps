@@ -50,6 +50,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.FitnessData;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.MusicControl;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Notifications;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.FileUpload;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.PhotoFace;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Ephemeris;
 import nodomain.freeyourgadget.gadgetbridge.util.CheckSums;
 
@@ -628,6 +629,8 @@ public class HuaweiPacket {
                 }
             case FileUpload.id:
                 switch(this.commandId) {
+                    case PhotoFace.FileRequestIncoming.id:
+                        return new PhotoFace.FileRequestIncoming(paramsProvider).fromPacket(this);
                     case FileUpload.FileInfoSend.id:
                         return new FileUpload.FileInfoSend.Response(paramsProvider).fromPacket(this);
                     case FileUpload.FileHashSend.id:
@@ -636,6 +639,8 @@ public class HuaweiPacket {
                         return new FileUpload.FileUploadConsultAck.Response(paramsProvider).fromPacket(this);
                     case FileUpload.FileNextChunkParams.id:
                         return new FileUpload.FileNextChunkParams(paramsProvider).fromPacket(this);
+                    case PhotoFace.FileErrorReport.id:
+                        return new PhotoFace.FileErrorReport(paramsProvider).fromPacket(this);
                     default:
                         this.isEncrypted = this.attemptDecrypt(); // Helps with debugging
                         return this;
@@ -650,6 +655,10 @@ public class HuaweiPacket {
                         return new Watchface.WatchfaceConfirm.Response(paramsProvider).fromPacket(this);
                     case Watchface.WatchfaceNameInfo.id:
                         return new Watchface.WatchfaceNameInfo.Response(paramsProvider).fromPacket(this);
+                    case PhotoFace.InfoResponse.id:
+                        return new PhotoFace.InfoResponse(paramsProvider).fromPacket(this);
+                    case PhotoFace.SaveResponse.id:
+                        return new PhotoFace.SaveResponse(paramsProvider).fromPacket(this);
                     default:
                         this.isEncrypted = this.attemptDecrypt(); // Helps with debugging
                         return this;

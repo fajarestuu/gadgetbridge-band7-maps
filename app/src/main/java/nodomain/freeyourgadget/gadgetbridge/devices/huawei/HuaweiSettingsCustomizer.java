@@ -107,6 +107,21 @@ public class HuaweiSettingsCustomizer implements DeviceSpecificSettingsCustomize
         handler.addPreferenceHandlerFor(PREF_HUAWEI_DEBUG_REQUEST);
         handler.addPreferenceHandlerFor(PREF_HUAWEI_CONTINUOUS_SKIN_TEMPERATURE_MEASUREMENT);
 
+        final String[] pocKeys = new String[]{
+                HuaweiConstants.PREF_HUAWEI_TEST_MAP_PHOTO,
+                HuaweiConstants.PREF_HUAWEI_RESTORE_PHOTO,
+                HuaweiConstants.PREF_HUAWEI_TEST_TBT_NOTIF
+        };
+        for (final String pocKey : pocKeys) {
+            final Preference pocPref = handler.findPreference(pocKey);
+            if (pocPref != null) {
+                pocPref.setOnPreferenceClickListener(preference -> {
+                    handler.notifyPreferenceChanged(pocKey);
+                    return true;
+                });
+            }
+        }
+
         final Preference forceOptions = handler.findPreference(PREF_FORCE_OPTIONS);
         if (forceOptions != null) {
             boolean supportsSmartAlarm = this.coordinator.supportsSmartAlarm();

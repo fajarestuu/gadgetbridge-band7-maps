@@ -220,12 +220,13 @@ public class Watchface {
 
             @Override
             public void parseTlv() throws HuaweiPacket.ParseException {
-                String name = this.tlv.getString(0x01);
-                String version = this.tlv.getString(0x02);
-                if(this.tlv.contains(0x03)) {
-                    this.reportType = this.tlv.getByte(0x03);
+                reportType = 0;
+                String name = this.tlv.contains(0x01) ? this.tlv.getString(0x01) : "";
+                String version = this.tlv.contains(0x02) ? this.tlv.getString(0x02) : "";
+                if (this.tlv.contains(0x03)) {
+                    reportType = this.tlv.getByte(0x03);
                 }
-                this.fileName = name + "_" + version;
+                fileName = version.isEmpty() ? name : (name + "_" + version);
             }
 
         }

@@ -58,6 +58,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Menstrual;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.MusicControl;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.FileUpload;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.P2P;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.PhotoFace;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Watchface;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Weather;
 import nodomain.freeyourgadget.gadgetbridge.model.BatteryState;
@@ -433,7 +434,15 @@ public class AsynchronousResponse {
 
     private void handleFileUpload(HuaweiPacket response) throws Request.ResponseParseException {
         if (response.serviceId == FileUpload.id) {
-            if (response.commandId == FileUpload.FileInfoSend.id) {
+            if (response.commandId == PhotoFace.FileRequestIncoming.id) {
+                if (!(response instanceof PhotoFace.FileRequestIncoming))
+                    throw new Request.ResponseTypeMismatchException(response, PhotoFace.FileRequestIncoming.class);
+                support.getHuaweiPhotoFaceManager().onFileRequest((PhotoFace.FileRequestIncoming) response);
+            } else if (response.commandId == PhotoFace.FileErrorReport.id) {
+                if (!(response instanceof PhotoFace.FileErrorReport))
+                    throw new Request.ResponseTypeMismatchException(response, PhotoFace.FileErrorReport.class);
+                support.getHuaweiPhotoFaceManager().onFileError((PhotoFace.FileErrorReport) response);
+            } else if (response.commandId == FileUpload.FileInfoSend.id) {
                 if (!(response instanceof FileUpload.FileInfoSend.Response))
                     throw new Request.ResponseTypeMismatchException(response, FileUpload.FileInfoSend.Response.class);
                 if (support.huaweiUploadManager.getFileUploadInfo() == null) {
@@ -538,6 +547,8 @@ public class AsynchronousResponse {
                         //make uploaded watchface active
                         SendWatchfaceOperation sendWatchfaceOperation = new SendWatchfaceOperation(this.support, resp.fileName, Watchface.WatchfaceOperation.operationActive);
                         sendWatchfaceOperation.doPerform();
+                    } else if (resp.reportType == PhotoFace.REPORT_PHOTOS_RECEIVED) {
+                        this.support.getHuaweiPhotoFaceManager().onPhotosReceivedReport(resp.fileName);
                     }
                 } catch (IOException e) {
                     LOG.error("Could not send watchface confirm request", e);
