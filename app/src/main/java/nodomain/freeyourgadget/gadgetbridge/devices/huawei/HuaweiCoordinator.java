@@ -767,11 +767,11 @@ public class HuaweiCoordinator {
     }
 
     public short getWidth() {
-        return (short)watchfaceDeviceParams.width;
+        return watchfaceDeviceParams != null ? (short) watchfaceDeviceParams.width : 0;
     }
 
     public short getHeight() {
-        return (short)watchfaceDeviceParams.height;
+        return watchfaceDeviceParams != null ? (short) watchfaceDeviceParams.height : 0;
     }
 
     public void setWatchfaceDeviceParams(Watchface.WatchfaceDeviceParams watchfaceDeviceParams) {

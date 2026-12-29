@@ -149,4 +149,65 @@ public class TestHuaweiBand7MapsAndroid extends TestBase {
         assertFalse(bridge.isNotifEnabled());
         assertEquals(45_000L, bridge.getMinRefreshIntervalMs());
     }
+
+    @Test
+    public void testCoordinatorDimensionFallbackWithoutWatchfaceParams() {
+        nodomain.freeyourgadget.gadgetbridge.devices.huawei.huaweiband7.HuaweiBand7Coordinator coord =
+                new nodomain.freeyourgadget.gadgetbridge.devices.huawei.huaweiband7.HuaweiBand7Coordinator();
+        assertEquals(0, coord.getHuaweiCoordinator().getWidth());
+        assertEquals(0, coord.getHuaweiCoordinator().getHeight());
+    }
+
+    @Test
+    public void testPhotoFaceTimeoutAndDisposeCleanup() {
+        GBDevice device = Mockito.mock(GBDevice.class);
+        when(device.isConnected()).thenReturn(true);
+        HuaweiSupportProvider support = Mockito.mock(HuaweiSupportProvider.class);
+        nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.HuaweiWatchfaceManager wfMgr =
+                Mockito.mock(nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.HuaweiWatchfaceManager.class);
+        when(support.getDevice()).thenReturn(device);
+        when(support.getContext()).thenReturn(app);
+        when(support.getHuaweiWatchfaceManager()).thenReturn(wfMgr);
+        HuaweiPacket.ParamsProvider paramsProvider = new HuaweiPacket.ParamsProvider();
+        paramsProvider.setTransactionsCrypted(false);
+        paramsProvider.setSliceSize(250);
+        paramsProvider.setMtu(240);
+        when(support.getParamsProvider()).thenReturn(paramsProvider);
+        when(support.isBLE()).thenReturn(true);
+        when(support.createLeTransactionBuilder(Mockito.anyString())).thenReturn(
+                Mockito.mock(nodomain.freeyourgadget.gadgetbridge.service.btle.TransactionBuilder.class));
+        when(support.getHuaweiCoordinator()).thenReturn(
+                new nodomain.freeyourgadget.gadgetbridge.devices.huawei.huaweiband7.HuaweiBand7Coordinator().getHuaweiCoordinator());
+
+        nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.HuaweiPhotoFaceManager manager =
+                new nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.HuaweiPhotoFaceManager(support);
+        assertFalse(manager.isBusy());
+
+        manager.startMapUpload(
+                (w, h, fmt, idx) -> HuaweiBand7TestMapRenderer.renderTestFrame(w, h, fmt, idx),
+                true,
+                null
+        );
+        assertTrue(manager.isBusy());
+        // Should exit busy cleanly after dispose and clear active ResponseManager handler
+        manager.dispose();
+        assertFalse(manager.isBusy());
+        Mockito.verify(support, Mockito.atLeastOnce()).removeInProgressRequests(Mockito.any());
+
+        // When serialization throws (crypted=true without secret key), callback reports error and exits busy
+        paramsProvider.setTransactionsCrypted(true);
+        final boolean[] errSuccess = {true};
+        final String[] errMsg = {null};
+        manager.startMapUpload(
+                (w, h, fmt, idx) -> HuaweiBand7TestMapRenderer.renderTestFrame(w, h, fmt, idx),
+                true,
+                (success, message) -> {
+                    errSuccess[0] = success;
+                    errMsg[0] = message;
+                }
+        );
+        assertFalse(errSuccess[0]);
+        assertNotNull(errMsg[0]);
+        assertFalse(manager.isBusy());
+    }
 }

@@ -36,6 +36,7 @@ import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiBand7TestMapRenderer;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiBand7TestMapRenderer.RenderedMap;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiConstants;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiPhotoFaceCodec;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiTLV;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Notifications;
@@ -57,6 +58,12 @@ public class HuaweiPhotoFaceManager {
     private static final String FALLBACK_BAND7_PHOTO_FACE = "103029751_2.1.9012";
     private static final long UPLOAD_TIMEOUT_MS = 35_000L;
     private static final long CONFIRM_FALLBACK_MS = 3_500L;
+    private static final int WATCHFACE_LIST_TIMEOUT_MS = 4_000;
+    private static final int PHOTO_INFO_TIMEOUT_MS = 6_000;
+    private static final int PHOTO_SAVE_TIMEOUT_MS = 6_000;
+    private static final int ACTIVATE_WATCHFACE_TIMEOUT_MS = 5_000;
+    private static final long WAIT_FILE_REQ_TIMEOUT_MS = 8_000L;
+    private static final long UPLOAD_STALL_TIMEOUT_MS = 12_000L;
 
     public interface FrameRenderer {
         RenderedMap render(int width, int height, HuaweiPhotoFaceCodec.Format format, int frameIndex);
@@ -72,10 +79,30 @@ public class HuaweiPhotoFaceManager {
         RESTORE_ORIGINALS
     }
 
+    private enum Stage {
+        IDLE("idle"),
+        WATCHFACE_LIST_27_02("27/02 daftar watchface"),
+        PHOTO_INFO_27_08("27/08 info PhotoFace"),
+        RENDER_FRAME("render frame peta"),
+        PHOTO_SAVE_27_09("27/09 simpan daftar foto"),
+        WAIT_FILE_REQ_28_01("tunggu 28/01 permintaan file"),
+        UPLOAD_HANDSHAKE_28_02("28/02..04 handshake upload"),
+        UPLOAD_CHUNKS_28_05("28/05..07 kirim chunk file"),
+        WAIT_CONFIRM_27_05("tunggu 27/05 konfirmasi band"),
+        ACTIVATE_27_03("27/03 aktivasi watchface");
+
+        final String label;
+
+        Stage(String label) {
+            this.label = label;
+        }
+    }
+
     private final HuaweiSupportProvider support;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private Mode mode = Mode.IDLE;
+    private Stage stage = Stage.IDLE;
     private boolean mapSessionActive = false;
     private boolean currentUploadSilent = false;
     private int frameCounter = 0;
@@ -85,6 +112,8 @@ public class HuaweiPhotoFaceManager {
     private RenderedMap pendingRenderedMap;
     private FrameRenderer pendingRenderer;
     private OperationCallback pendingCallback;
+    @Nullable
+    private Request activeRequest;
     private HuaweiPhotoFaceCodec.Format pendingFormat = HuaweiPhotoFaceCodec.Format.RGB565;
 
     private long tStartMs;
@@ -101,10 +130,23 @@ public class HuaweiPhotoFaceManager {
         }
     };
 
+    private final Runnable waitFileReqRunnable = () -> {
+        if (mode == Mode.UPLOAD_MAP && stage == Stage.WAIT_FILE_REQ_28_01) {
+            finishWithError("Band tidak meminta file peta (timeout 28/01, transferNum=" + lastTransferNum + ")");
+        }
+    };
+
+    private final Runnable uploadStallRunnable = () -> {
+        if (mode == Mode.UPLOAD_MAP
+                && (stage == Stage.UPLOAD_HANDSHAKE_28_02 || stage == Stage.UPLOAD_CHUNKS_28_05)) {
+            finishWithError("Upload file macet (timeout di tahap: " + stage.label + ")");
+        }
+    };
+
     private final Runnable globalTimeoutRunnable = () -> {
         if (mode != Mode.IDLE) {
-            LOG.error("PhotoFace: operation timed out in mode={}", mode);
-            finishWithError("PhotoFace upload timed out");
+            LOG.error("PhotoFace: operation timed out in mode={} stage={}", mode, stage);
+            finishWithError("PhotoFace upload timed out (tahap: " + stage.label + ")");
         }
     };
 
@@ -117,9 +159,14 @@ public class HuaweiPhotoFaceManager {
     }
 
     public synchronized void dispose() {
-        mainHandler.removeCallbacks(confirmFallbackRunnable);
-        mainHandler.removeCallbacks(globalTimeoutRunnable);
+        cancelAllTimers();
+        clearActiveRequest(null);
+        if (support.huaweiUploadManager != null) {
+            support.huaweiUploadManager.setFileUploadInfo(null);
+            support.huaweiUploadManager.unsetDeviceBusy();
+        }
         mode = Mode.IDLE;
+        stage = Stage.IDLE;
         mapSessionActive = false;
         pendingRenderedMap = null;
         pendingRenderer = null;
@@ -294,7 +341,8 @@ public class HuaweiPhotoFaceManager {
         return null;
     }
 
-    private void ensurePhotoFaceAndQueryInfo(boolean forceRefreshList) {
+    private synchronized void ensurePhotoFaceAndQueryInfo(boolean forceRefreshList) {
+        if (mode == Mode.IDLE) return;
         List<Watchface.InstalledWatchfaceInfo> cached = support.getHuaweiWatchfaceManager().getInstalledWatchfaceInfoList();
         if (!forceRefreshList && cached != null) {
             applyWatchfaceListMetadata(cached);
@@ -302,35 +350,53 @@ public class HuaweiPhotoFaceManager {
             return;
         }
 
+        stage = Stage.WATCHFACE_LIST_27_02;
         try {
             GetWatchfacesList listReq = new GetWatchfacesList(support);
+            listReq.setupTimeoutUntilNext(WATCHFACE_LIST_TIMEOUT_MS);
+            setActiveRequest(listReq);
             listReq.setFinalizeReq(new Request.RequestCallback() {
                 @Override
-                public void call() {
-                    List<Watchface.InstalledWatchfaceInfo> fetched = support.getHuaweiWatchfaceManager().getInstalledWatchfaceInfoList();
-                    if (fetched != null) {
-                        applyWatchfaceListMetadata(fetched);
+                public void call(Request request) {
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(request)) return;
+                        try {
+                            List<Watchface.InstalledWatchfaceInfo> fetched = support.getHuaweiWatchfaceManager().getInstalledWatchfaceInfoList();
+                            if (fetched != null) {
+                                applyWatchfaceListMetadata(fetched);
+                            }
+                            LOG.info("PhotoFace: resolved targetPhotoWatchface={} previousWatchface={}",
+                                    targetPhotoFaceFullName, getSavedPreviousWatchface());
+                        } catch (Throwable t) {
+                            LOG.warn("PhotoFace: error applying watchface list metadata", t);
+                        }
+                        sendPhotoInfoQuery();
                     }
-                    LOG.info("PhotoFace: resolved targetPhotoWatchface={} previousWatchface={}",
-                            targetPhotoFaceFullName, getSavedPreviousWatchface());
-                    sendPhotoInfoQuery();
                 }
 
                 @Override
                 public void handleException(Request.ResponseParseException e) {
-                    LOG.warn("PhotoFace: GetWatchfacesList failed, continuing with fallback {}", targetPhotoFaceFullName, e);
-                    sendPhotoInfoQuery();
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(listReq)) return;
+                        LOG.warn("PhotoFace: GetWatchfacesList failed, continuing with fallback {}", targetPhotoFaceFullName, e);
+                        sendPhotoInfoQuery();
+                    }
                 }
 
                 @Override
                 public void timeout(Request request) {
-                    LOG.warn("PhotoFace: GetWatchfacesList timed out, continuing with fallback {}", targetPhotoFaceFullName);
-                    sendPhotoInfoQuery();
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(request)) return;
+                        LOG.warn("PhotoFace: GetWatchfacesList timed out ({}ms), continuing with fallback {}",
+                                WATCHFACE_LIST_TIMEOUT_MS, targetPhotoFaceFullName);
+                        sendPhotoInfoQuery();
+                    }
                 }
             });
             listReq.doPerform();
-        } catch (IOException e) {
-            LOG.error("PhotoFace: failed to send GetWatchfacesList", e);
+        } catch (Throwable t) {
+            clearActiveRequest(null);
+            LOG.error("PhotoFace: failed to send GetWatchfacesList", t);
             sendPhotoInfoQuery();
         }
     }
@@ -398,48 +464,68 @@ public class HuaweiPhotoFaceManager {
         return prev;
     }
 
-    private void sendPhotoInfoQuery() {
+    private synchronized void sendPhotoInfoQuery() {
+        if (mode == Mode.IDLE) return;
+        stage = Stage.PHOTO_INFO_27_08;
         try {
             GetPhotoInfoRequest req = new GetPhotoInfoRequest(support);
+            req.setupTimeoutUntilNext(PHOTO_INFO_TIMEOUT_MS);
+            setActiveRequest(req);
             req.setFinalizeReq(new Request.RequestCallback() {
                 @Override
                 public void call(Request request) {
-                    PhotoFace.InfoResponse resp = ((GetPhotoInfoRequest) request).response;
-                    if (resp == null || resp.info == null) {
-                        finishWithError("Respon 27/08 kosong");
-                        return;
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(request)) return;
+                        PhotoFace.InfoResponse resp = ((GetPhotoInfoRequest) request).response;
+                        if (resp == null || resp.info == null) {
+                            finishWithError("Respon 27/08 kosong");
+                            return;
+                        }
+                        try {
+                            onPhotoInfoReceived(resp.info);
+                        } catch (Throwable t) {
+                            LOG.error("PhotoFace: unhandled error in onPhotoInfoReceived", t);
+                            finishWithError("Error 27/08 (" + t.getClass().getSimpleName() + "): " + t.getMessage());
+                        }
                     }
-                    onPhotoInfoReceived(resp.info);
                 }
 
                 @Override
                 public void handleException(Request.ResponseParseException e) {
-                    finishWithError("Gagal parse 27/08: " + e.getMessage());
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(req)) return;
+                        finishWithError("Gagal parse 27/08: " + e.getMessage());
+                    }
                 }
 
                 @Override
                 public void timeout(Request request) {
-                    finishWithError("Timeout 27/08");
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(request)) return;
+                        finishWithError("Timeout 27/08 (info PhotoFace)");
+                    }
                 }
             });
             req.doPerform();
-        } catch (IOException e) {
-            finishWithError("Gagal kirim 27/08: " + e.getMessage());
+        } catch (Throwable t) {
+            finishWithError("Gagal kirim 27/08: " + t.getMessage());
         }
     }
 
     private synchronized void onPhotoInfoReceived(PhotoFace.PhotoFaceInfo info) {
         if (mode == Mode.IDLE) return;
+        stage = Stage.RENDER_FRAME;
         tInfoDoneMs = SystemClock.elapsedRealtime();
 
-        int width = support.getHuaweiCoordinator().getWidth();
-        int height = support.getHuaweiCoordinator().getHeight();
+        HuaweiCoordinator coordinator = support.getHuaweiCoordinator();
+        int width = coordinator != null ? coordinator.getWidth() : 0;
+        int height = coordinator != null ? coordinator.getHeight() : 0;
         if (width <= 0) width = HuaweiBand7TestMapRenderer.DEFAULT_WIDTH;
         if (height <= 0) height = HuaweiBand7TestMapRenderer.DEFAULT_HEIGHT;
 
         pendingFormat = HuaweiPhotoFaceCodec.Format.fromOption(info.imageOption);
-        LOG.info("PhotoFace 27/08: maxPhotos={} bgType={} imgOpt={} ({}) pos={} style={} data={} existing={}",
-                info.maxPhotos, info.backgroundType, info.imageOption, pendingFormat,
+        LOG.info("PhotoFace 27/08: screen={}x{} maxPhotos={} bgType={} imgOpt={} ({}) pos={} style={} data={} existing={}",
+                width, height, info.maxPhotos, info.backgroundType, info.imageOption, pendingFormat,
                 info.positionIndex, info.styleIndex, info.dataIndex, info.photos.size());
 
         List<String> preservedOriginals = new ArrayList<>();
@@ -489,7 +575,9 @@ public class HuaweiPhotoFaceManager {
         sendPhotoSave(info, nextNames);
     }
 
-    private void sendPhotoSave(PhotoFace.PhotoFaceInfo info, List<String> names) {
+    private synchronized void sendPhotoSave(PhotoFace.PhotoFaceInfo info, List<String> names) {
+        if (mode == Mode.IDLE) return;
+        stage = Stage.PHOTO_SAVE_27_09;
         int defPos = (info.positionIndex != null && info.positionIndex > 0) ? info.positionIndex : 2;
         int defStyle = (info.styleIndex != null && info.styleIndex > 0) ? info.styleIndex : 1;
         HuaweiTLV saveTlv = HuaweiPhotoFaceCodec.buildSaveTlv(
@@ -504,30 +592,46 @@ public class HuaweiPhotoFaceManager {
 
         try {
             SendPhotoSaveRequest req = new SendPhotoSaveRequest(support, saveTlv);
+            req.setupTimeoutUntilNext(PHOTO_SAVE_TIMEOUT_MS);
+            setActiveRequest(req);
             req.setFinalizeReq(new Request.RequestCallback() {
                 @Override
                 public void call(Request request) {
-                    PhotoFace.SaveResponse resp = ((SendPhotoSaveRequest) request).response;
-                    if (resp == null) {
-                        finishWithError("Respon 27/09 kosong");
-                        return;
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(request)) return;
+                        PhotoFace.SaveResponse resp = ((SendPhotoSaveRequest) request).response;
+                        if (resp == null) {
+                            finishWithError("Respon 27/09 kosong");
+                            return;
+                        }
+                        try {
+                            onPhotoSaveResponse(resp);
+                        } catch (Throwable t) {
+                            LOG.error("PhotoFace: unhandled error in onPhotoSaveResponse", t);
+                            finishWithError("Error 27/09 (" + t.getClass().getSimpleName() + "): " + t.getMessage());
+                        }
                     }
-                    onPhotoSaveResponse(resp);
                 }
 
                 @Override
                 public void handleException(Request.ResponseParseException e) {
-                    finishWithError("Gagal parse 27/09: " + e.getMessage());
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(req)) return;
+                        finishWithError("Gagal parse 27/09: " + e.getMessage());
+                    }
                 }
 
                 @Override
                 public void timeout(Request request) {
-                    finishWithError("Timeout 27/09");
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(request)) return;
+                        finishWithError("Timeout 27/09 (simpan daftar foto)");
+                    }
                 }
             });
             req.doPerform();
-        } catch (IOException e) {
-            finishWithError("Gagal kirim 27/09: " + e.getMessage());
+        } catch (Throwable t) {
+            finishWithError("Gagal kirim 27/09: " + t.getMessage());
         }
     }
 
@@ -551,8 +655,13 @@ public class HuaweiPhotoFaceManager {
         if (resp.transferNum == 0) {
             LOG.info("PhotoFace: transferNum=0, activating directly");
             activateTargetWatchface(targetPhotoFaceFullName);
+            return;
         }
-        // Else wait for 28/01 FileRequestIncoming pushed by the watch
+
+        // Wait for 28/01 FileRequestIncoming pushed by the watch
+        stage = Stage.WAIT_FILE_REQ_28_01;
+        mainHandler.removeCallbacks(waitFileReqRunnable);
+        mainHandler.postDelayed(waitFileReqRunnable, WAIT_FILE_REQ_TIMEOUT_MS);
     }
 
     /** Called by AsynchronousResponse when Band 7 sends 0x28/0x01 requesting a missing photo file. */
@@ -578,6 +687,9 @@ public class HuaweiPhotoFaceManager {
             return;
         }
 
+        mainHandler.removeCallbacks(waitFileReqRunnable);
+        stage = Stage.UPLOAD_HANDSHAKE_28_02;
+
         try {
             sendPacketDirect(new PhotoFace.FileRequestAnswer(
                     support.getParamsProvider(),
@@ -592,6 +704,7 @@ public class HuaweiPhotoFaceManager {
             LOG.info("PhotoFace: starting 28/02 upload '{}' as {} ({} bytes)", req.fileName, kind, payload.length);
 
             tUploadStartMs = SystemClock.elapsedRealtime();
+            resetUploadWatchdog();
 
             HuaweiUploadManager.FileUploadInfo fileInfo = new HuaweiUploadManager.FileUploadInfo();
             fileInfo.setFileType(PhotoFace.FILE_TYPE_BACKGROUND);
@@ -600,28 +713,45 @@ public class HuaweiPhotoFaceManager {
             fileInfo.setFileUploadCallback(new HuaweiUploadManager.FileUploadCallback() {
                 @Override
                 public void onUploadStart() {
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (mode == Mode.UPLOAD_MAP) {
+                            stage = Stage.UPLOAD_CHUNKS_28_05;
+                            resetUploadWatchdog();
+                        }
+                    }
                     support.huaweiUploadManager.setDeviceBusy();
                     LOG.info("PhotoFace 28/04 upload started");
                 }
 
                 @Override
                 public void onUploadProgress(int progress) {
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (mode == Mode.UPLOAD_MAP) {
+                            resetUploadWatchdog();
+                        }
+                    }
                     support.onUploadProgress(nodomain.freeyourgadget.gadgetbridge.R.string.updatefirmwareoperation_update_in_progress, progress, true);
                 }
 
                 @Override
                 public void onUploadComplete() {
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        mainHandler.removeCallbacks(uploadStallRunnable);
+                        if (mode == Mode.UPLOAD_MAP) {
+                            stage = Stage.WAIT_CONFIRM_27_05;
+                        }
+                    }
                     tUploadDoneMs = SystemClock.elapsedRealtime();
                     support.huaweiUploadManager.unsetDeviceBusy();
                     support.onUploadProgress(nodomain.freeyourgadget.gadgetbridge.R.string.updatefirmwareoperation_update_complete, 100, false);
                     LOG.info("PhotoFace 28/07 upload complete in {}ms; waiting for 27/05 report=4",
                             (tUploadDoneMs - tUploadStartMs));
+                    mainHandler.removeCallbacks(confirmFallbackRunnable);
                     mainHandler.postDelayed(confirmFallbackRunnable, CONFIRM_FALLBACK_MS);
                 }
 
                 @Override
                 public void onError(int code) {
-                    support.huaweiUploadManager.unsetDeviceBusy();
                     finishWithError("Error 28/xx upload code=" + code);
                 }
             });
@@ -629,16 +759,14 @@ public class HuaweiPhotoFaceManager {
             support.huaweiUploadManager.setFileUploadInfo(fileInfo);
             SendFileUploadInfo infoReq = new SendFileUploadInfo(support, support.huaweiUploadManager);
             infoReq.doPerform();
-        } catch (Exception e) {
-            finishWithError("Gagal mulai upload 28/xx: " + e.getMessage());
+        } catch (Throwable t) {
+            finishWithError("Gagal mulai upload 28/xx: " + t.getMessage());
         }
     }
 
     public synchronized void onFileError(PhotoFace.FileErrorReport report) {
         if (mode == Mode.UPLOAD_MAP) {
             LOG.error("PhotoFace 28/08 file error report: fileId={} code={}", report.fileId, report.errorCode);
-            support.huaweiUploadManager.setFileUploadInfo(null);
-            support.huaweiUploadManager.unsetDeviceBusy();
             finishWithError("Watch menolak file (28/08 code=" + report.errorCode + ")");
         }
     }
@@ -651,8 +779,12 @@ public class HuaweiPhotoFaceManager {
         }
     }
 
-    private void activateTargetWatchface(String watchfaceFullName) {
+    private synchronized void activateTargetWatchface(String watchfaceFullName) {
+        if (mode == Mode.IDLE) return;
         mainHandler.removeCallbacks(confirmFallbackRunnable);
+        mainHandler.removeCallbacks(waitFileReqRunnable);
+        mainHandler.removeCallbacks(uploadStallRunnable);
+        stage = Stage.ACTIVATE_27_03;
         final long applyStartMs = SystemClock.elapsedRealtime();
         try {
             SendWatchfaceOperation op = new SendWatchfaceOperation(
@@ -660,33 +792,46 @@ public class HuaweiPhotoFaceManager {
                     watchfaceFullName,
                     Watchface.WatchfaceOperation.operationActive
             );
+            op.setupTimeoutUntilNext(ACTIVATE_WATCHFACE_TIMEOUT_MS);
+            setActiveRequest(op);
             op.setFinalizeReq(new Request.RequestCallback() {
                 @Override
-                public void call() {
-                    completeOperation(applyStartMs, watchfaceFullName);
+                public void call(Request request) {
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(request)) return;
+                        completeOperation(applyStartMs, watchfaceFullName);
+                    }
                 }
 
                 @Override
                 public void handleException(Request.ResponseParseException e) {
-                    LOG.warn("PhotoFace 27/03 activate {} exception", watchfaceFullName, e);
-                    completeOperation(applyStartMs, watchfaceFullName);
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(op)) return;
+                        LOG.warn("PhotoFace 27/03 activate {} exception", watchfaceFullName, e);
+                        completeOperation(applyStartMs, watchfaceFullName);
+                    }
                 }
 
                 @Override
                 public void timeout(Request request) {
-                    LOG.warn("PhotoFace 27/03 activate {} timed out", watchfaceFullName);
-                    completeOperation(applyStartMs, watchfaceFullName);
+                    synchronized (HuaweiPhotoFaceManager.this) {
+                        if (!claimActiveRequest(request)) return;
+                        LOG.warn("PhotoFace 27/03 activate {} timed out ({}ms); assuming applied",
+                                watchfaceFullName, ACTIVATE_WATCHFACE_TIMEOUT_MS);
+                        completeOperation(applyStartMs, watchfaceFullName);
+                    }
                 }
             });
             op.doPerform();
-        } catch (IOException e) {
-            finishWithError("Gagal aktivasi watchface (" + watchfaceFullName + "): " + e.getMessage());
+        } catch (Throwable t) {
+            finishWithError("Gagal aktivasi watchface (" + watchfaceFullName + "): " + t.getMessage());
         }
     }
 
     private synchronized void completeOperation(long applyStartMs, String activatedWatchface) {
         if (mode == Mode.IDLE) return;
-        mainHandler.removeCallbacks(globalTimeoutRunnable);
+        cancelAllTimers();
+        clearActiveRequest(null);
         long now = SystemClock.elapsedRealtime();
         long totalMs = now - tStartMs;
         long applyMs = now - applyStartMs;
@@ -701,6 +846,7 @@ public class HuaweiPhotoFaceManager {
             }
             mapSessionActive = false;
             mode = Mode.IDLE;
+            stage = Stage.IDLE;
             String msg = restoredToPrevious
                     ? String.format(Locale.US, "Peta dihapus & kembali ke watchface sebelumnya dalam %d ms", totalMs)
                     : String.format(Locale.US, "Peta uji dihapus dalam %d ms", totalMs);
@@ -730,6 +876,7 @@ public class HuaweiPhotoFaceManager {
                 summary, encMs, infoMs, saveMs, uploadMs, applyMs, lastTransferNum);
 
         mode = Mode.IDLE;
+        stage = Stage.IDLE;
         pendingRenderedMap = null;
         if (!currentUploadSilent) {
             showToast(summary, GB.INFO);
@@ -738,9 +885,14 @@ public class HuaweiPhotoFaceManager {
     }
 
     private synchronized void finishWithError(String reason) {
-        mainHandler.removeCallbacks(confirmFallbackRunnable);
-        mainHandler.removeCallbacks(globalTimeoutRunnable);
+        cancelAllTimers();
+        clearActiveRequest(null);
+        if (support.huaweiUploadManager != null) {
+            support.huaweiUploadManager.setFileUploadInfo(null);
+            support.huaweiUploadManager.unsetDeviceBusy();
+        }
         mode = Mode.IDLE;
+        stage = Stage.IDLE;
         pendingRenderedMap = null;
         pendingRenderer = null;
         OperationCallback cb = pendingCallback;
@@ -755,6 +907,45 @@ public class HuaweiPhotoFaceManager {
     private void armGlobalTimeout() {
         mainHandler.removeCallbacks(globalTimeoutRunnable);
         mainHandler.postDelayed(globalTimeoutRunnable, UPLOAD_TIMEOUT_MS);
+    }
+
+    private void resetUploadWatchdog() {
+        mainHandler.removeCallbacks(uploadStallRunnable);
+        mainHandler.postDelayed(uploadStallRunnable, UPLOAD_STALL_TIMEOUT_MS);
+    }
+
+    private void cancelAllTimers() {
+        mainHandler.removeCallbacks(confirmFallbackRunnable);
+        mainHandler.removeCallbacks(waitFileReqRunnable);
+        mainHandler.removeCallbacks(uploadStallRunnable);
+        mainHandler.removeCallbacks(globalTimeoutRunnable);
+    }
+
+    private void setActiveRequest(Request req) {
+        clearActiveRequest(null);
+        activeRequest = req;
+    }
+
+    private boolean claimActiveRequest(@Nullable Request req) {
+        if (mode == Mode.IDLE || activeRequest == null || (req != null && req != activeRequest)) {
+            if (req != null) {
+                support.removeInProgressRequests(req);
+            }
+            return false;
+        }
+        support.removeInProgressRequests(activeRequest);
+        activeRequest = null;
+        return true;
+    }
+
+    private void clearActiveRequest(@Nullable Request req) {
+        Request target = (req != null) ? req : activeRequest;
+        if (target != null) {
+            support.removeInProgressRequests(target);
+            if (target == activeRequest) {
+                activeRequest = null;
+            }
+        }
     }
 
     private void sendPacketDirect(nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiPacket packet) throws IOException {

@@ -93,6 +93,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
     private boolean lastUploadHadOsmRoads = false;
     private boolean mapUploadedInSession = false;
     private long lastMapUploadMs = 0L;
+    private long lastLiveErrorToastMs = 0L;
     private Location lastUploadedLocation = null;
     private double lastUploadedBearingDeg = 0.0;
     private String lastUploadedManeuverSig = "";
@@ -255,10 +256,9 @@ public class Band7NavigationBridgeManager implements LocationListener {
         final double bearing = loc.hasBearing() ? loc.getBearing() : lastBearingDeg;
 
         testExecutor.execute(() -> {
-            List<OsmOverpassClient.OsmPolyline> roads = getOsmClient().getCachedRoadsAround(lat, lon, null);
+            CountDownLatch latch = new CountDownLatch(1);
+            List<OsmOverpassClient.OsmPolyline> roads = getOsmClient().getCachedRoadsAround(lat, lon, cellKey -> latch.countDown());
             if (roads.isEmpty()) {
-                CountDownLatch latch = new CountDownLatch(1);
-                getOsmClient().getCachedRoadsAround(lat, lon, cellKey -> latch.countDown());
                 try {
                     latch.await(4500L, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException ignored) {
@@ -308,6 +308,9 @@ public class Band7NavigationBridgeManager implements LocationListener {
         String dedup = navState.tbtDedupKey();
         long now = SystemClock.elapsedRealtime();
         boolean maneuverChanged = !navState.maneuverSignature().equals(lastTbtManeuverSig);
+        if (!maneuverChanged && support.huaweiPhotoFaceManager.isBusy()) {
+            return;
+        }
         if (dedup.equals(lastTbtDedupKey) && (now - lastTbtSentMs) < 10_000L) {
             return;
         }
@@ -533,6 +536,13 @@ public class Band7NavigationBridgeManager implements LocationListener {
                         hasUploadedMapFrame = true;
                         lastUploadHadOsmRoads = hasRoads;
                         mapUploadedInSession = true;
+                    } else if (silentToast && !hasUploadedMapFrame && message != null
+                            && !"busy".equals(message) && !"disconnected".equals(message)) {
+                        long errNow = SystemClock.elapsedRealtime();
+                        if ((errNow - lastLiveErrorToastMs) >= 60_000L) {
+                            lastLiveErrorToastMs = errNow;
+                            showToast("Gagal watchface peta: " + message, GB.ERROR);
+                        }
                     }
                 }
         );
