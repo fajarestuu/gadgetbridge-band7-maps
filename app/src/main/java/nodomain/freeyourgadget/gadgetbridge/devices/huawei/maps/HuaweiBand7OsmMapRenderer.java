@@ -26,6 +26,7 @@ import android.graphics.Typeface;
 import androidx.annotation.Nullable;
 
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 import java.util.List;
 
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiBand7TestMapRenderer;
@@ -124,6 +125,19 @@ public final class HuaweiBand7OsmMapRenderer {
                                           @Nullable List<OsmOverpassClient.OsmPolyline> roads,
                                           @Nullable GoogleMapsNavigationParser.NavState navState,
                                           boolean hasValidGps) {
+        return renderFrame(width, height, format, centerLat, centerLon, bearingDeg, roads, navState, hasValidGps, true);
+    }
+
+    public static RenderedMap renderFrame(int width,
+                                          int height,
+                                          HuaweiPhotoFaceCodec.Format format,
+                                          double centerLat,
+                                          double centerLon,
+                                          double bearingDeg,
+                                          @Nullable List<OsmOverpassClient.OsmPolyline> roads,
+                                          @Nullable GoogleMapsNavigationParser.NavState navState,
+                                          boolean hasValidGps,
+                                          boolean bearingReliable) {
         int w = width > 0 ? width : HuaweiBand7TestMapRenderer.DEFAULT_WIDTH;
         int h = height > 0 ? height : HuaweiBand7TestMapRenderer.DEFAULT_HEIGHT;
 
@@ -139,6 +153,15 @@ public final class HuaweiBand7OsmMapRenderer {
         float mapCenterY = h * 0.56f;
         double radiusMeters = chooseRadiusMeters(navState);
 
+        OsmRouteMatcher.MatchedRoute matchedRoute = (hasValidGps && navState != null && navState.active)
+                ? OsmRouteMatcher.matchNextManeuver(
+                        centerLat, centerLon, bearingDeg, bearingReliable, radiusMeters, roads, navState)
+                : OsmRouteMatcher.MatchedRoute.unmatched(bearingDeg);
+
+        double effectiveBearing = (!bearingReliable && matchedRoute.turnMatched)
+                ? matchedRoute.effectiveBearingDeg
+                : bearingDeg;
+
         // Clipped road map viewport
         canvas.save();
         canvas.clipRect(0f, hudBottom + 2f, w, safeTop - 2f);
@@ -146,18 +169,29 @@ public final class HuaweiBand7OsmMapRenderer {
         boolean drewRoads = false;
         if (hasValidGps && roads != null && !roads.isEmpty()) {
             drewRoads = drawRoadsPass(canvas, roads, OsmOverpassClient.RoadClass.LOCAL,
-                    0xFF2D3945, 2.5f, w, h, centerLat, centerLon, bearingDeg, radiusMeters, mapCenterX, mapCenterY);
+                    0xFF2D3945, 2.5f, w, h, centerLat, centerLon, effectiveBearing, radiusMeters, mapCenterX, mapCenterY);
             drewRoads |= drawRoadsPass(canvas, roads, OsmOverpassClient.RoadClass.SECONDARY,
-                    0xFF4B6278, 4.0f, w, h, centerLat, centerLon, bearingDeg, radiusMeters, mapCenterX, mapCenterY);
+                    0xFF4B6278, 4.0f, w, h, centerLat, centerLon, effectiveBearing, radiusMeters, mapCenterX, mapCenterY);
             drewRoads |= drawRoadsPass(canvas, roads, OsmOverpassClient.RoadClass.MAJOR,
-                    0xFF7B94AA, 5.5f, w, h, centerLat, centerLon, bearingDeg, radiusMeters, mapCenterX, mapCenterY);
+                    0xFF7B94AA, 5.5f, w, h, centerLat, centerLon, effectiveBearing, radiusMeters, mapCenterX, mapCenterY);
         }
 
         if (!drewRoads) {
-            drawOfflineRadarFallback(canvas, w, hudBottom + 2f, safeTop - 2f, mapCenterX, mapCenterY, bearingDeg, hasValidGps);
+            drawOfflineRadarFallback(canvas, w, hudBottom + 2f, safeTop - 2f, mapCenterX, mapCenterY, effectiveBearing, hasValidGps);
         }
 
-        drawManeuverVectorOverlay(canvas, mapCenterX, mapCenterY, navState);
+        if (navState != null && navState.active) {
+            if (matchedRoute.snappedToRoad && matchedRoute.pathPoints.size() >= 2) {
+                drawMatchedRouteOverlay(
+                        canvas, w, hudBottom, safeTop,
+                        mapCenterX, mapCenterY,
+                        centerLat, centerLon, effectiveBearing, radiusMeters,
+                        matchedRoute
+                );
+            } else {
+                drawManeuverVectorOverlay(canvas, mapCenterX, mapCenterY, navState);
+            }
+        }
         drawUserChevron(canvas, mapCenterX, mapCenterY);
         canvas.restore();
 
@@ -266,6 +300,150 @@ public final class HuaweiBand7OsmMapRenderer {
         }
     }
 
+    private static void drawMatchedRouteOverlay(Canvas canvas,
+                                                int w,
+                                                float hudBottom,
+                                                float safeTop,
+                                                float mapCenterX,
+                                                float mapCenterY,
+                                                double centerLat,
+                                                double centerLon,
+                                                double bearingDeg,
+                                                double radiusMeters,
+                                                OsmRouteMatcher.MatchedRoute matchedRoute) {
+        List<OsmRouteMatcher.LatLonPoint> rawPts = matchedRoute.pathPoints;
+        if (rawPts.size() < 2) return;
+
+        List<ProjectedPoint> projected = new ArrayList<>(rawPts.size());
+        for (OsmRouteMatcher.LatLonPoint ll : rawPts) {
+            projected.add(projectPoint(
+                    ll.lat, ll.lon,
+                    centerLat, centerLon, bearingDeg, radiusMeters,
+                    mapCenterX, mapCenterY, w * 0.50f
+            ));
+        }
+
+        List<ProjectedPoint> clipped = clipRoutePolyline(projected, w, hudBottom, safeTop);
+        if (clipped.size() < 2) return;
+
+        Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
+        outline.setColor(0xFF004D25);
+        outline.setStyle(Paint.Style.STROKE);
+        outline.setStrokeCap(Paint.Cap.ROUND);
+        outline.setStrokeJoin(Paint.Join.ROUND);
+        outline.setStrokeWidth(9f);
+
+        Paint inner = new Paint(Paint.ANTI_ALIAS_FLAG);
+        inner.setColor(0xFF00E676);
+        inner.setStyle(Paint.Style.STROKE);
+        inner.setStrokeCap(Paint.Cap.ROUND);
+        inner.setStrokeJoin(Paint.Join.ROUND);
+        inner.setStrokeWidth(5f);
+
+        Path path = new Path();
+        path.moveTo(clipped.get(0).x, clipped.get(0).y);
+        for (int i = 1; i < clipped.size(); i++) {
+            path.lineTo(clipped.get(i).x, clipped.get(i).y);
+        }
+        canvas.drawPath(path, outline);
+        canvas.drawPath(path, inner);
+
+        ProjectedPoint tip = clipped.get(clipped.size() - 1);
+        if (matchedRoute.reachedDestination) {
+            drawDestinationPin(canvas, tip.x, tip.y);
+            return;
+        }
+
+        ProjectedPoint dirRef = clipped.get(clipped.size() - 2);
+        for (int i = clipped.size() - 2; i >= 0; i--) {
+            ProjectedPoint cand = clipped.get(i);
+            if (Math.hypot(tip.x - cand.x, tip.y - cand.y) >= 3f) {
+                dirRef = cand;
+                break;
+            }
+        }
+        float angleRad = (float) Math.atan2(tip.y - dirRef.y, tip.x - dirRef.x);
+        if (Math.hypot(tip.x - dirRef.x, tip.y - dirRef.y) < 1f) {
+            angleRad = (float) (-Math.PI / 2.0);
+        }
+        drawTriangleArrowhead(canvas, tip.x, tip.y, angleRad, 6.5f);
+    }
+
+    public static List<ProjectedPoint> clipRoutePolyline(List<ProjectedPoint> projected,
+                                                         int w,
+                                                         float hudBottom,
+                                                         float safeTop) {
+        List<ProjectedPoint> clipped = new ArrayList<>();
+        if (projected == null || projected.size() < 2) return clipped;
+
+        float minX = 14f;
+        float minY = hudBottom + 12f;
+        float maxX = w - 14f;
+        float maxY = safeTop - 12f;
+
+        ProjectedPoint p0 = projected.get(0);
+        ProjectedPoint clampedStart = new ProjectedPoint(
+                Math.max(minX, Math.min(maxX, p0.x)),
+                Math.max(minY, Math.min(maxY, p0.y))
+        );
+        clipped.add(clampedStart);
+
+        for (int i = 1; i < projected.size(); i++) {
+            ProjectedPoint prev = clipped.get(clipped.size() - 1);
+            ProjectedPoint curr = projected.get(i);
+            boolean currInside = curr.x >= minX && curr.x <= maxX && curr.y >= minY && curr.y <= maxY;
+            if (currInside) {
+                clipped.add(curr);
+            } else {
+                ProjectedPoint exit = intersectExitPoint(prev.x, prev.y, curr.x, curr.y, minX, minY, maxX, maxY);
+                if (exit != null) {
+                    clipped.add(exit);
+                }
+                break;
+            }
+        }
+        return clipped;
+    }
+
+    @Nullable
+    private static ProjectedPoint intersectExitPoint(float ax, float ay, float bx, float by,
+                                                     float minX, float minY, float maxX, float maxY) {
+        float dx = bx - ax;
+        float dy = by - ay;
+        float bestT = 2.0f;
+
+        if (Math.abs(dx) > 1e-4f) {
+            float[] xs = {minX, maxX};
+            for (float edgeX : xs) {
+                float t = (edgeX - ax) / dx;
+                if (t > 0f && t <= 1f && t < bestT) {
+                    float iy = ay + t * dy;
+                    if (iy >= minY - 0.5f && iy <= maxY + 0.5f) {
+                        bestT = t;
+                    }
+                }
+            }
+        }
+        if (Math.abs(dy) > 1e-4f) {
+            float[] ys = {minY, maxY};
+            for (float edgeY : ys) {
+                float t = (edgeY - ay) / dy;
+                if (t > 0f && t <= 1f && t < bestT) {
+                    float ix = ax + t * dx;
+                    if (ix >= minX - 0.5f && ix <= maxX + 0.5f) {
+                        bestT = t;
+                    }
+                }
+            }
+        }
+        if (bestT <= 1.0f) {
+            float ex = Math.max(minX, Math.min(maxX, ax + bestT * dx));
+            float ey = Math.max(minY, Math.min(maxY, ay + bestT * dy));
+            return new ProjectedPoint(ex, ey);
+        }
+        return null;
+    }
+
     private static void drawManeuverVectorOverlay(Canvas canvas,
                                                   float cx,
                                                   float cy,
@@ -287,6 +465,8 @@ public final class HuaweiBand7OsmMapRenderer {
         inner.setStrokeWidth(5f);
 
         float turnY = cy - 68f;
+        float prevX = cx;
+        float prevY = cy - 12f;
         float tipX = cx;
         float tipY = turnY - 26f;
 
@@ -297,13 +477,17 @@ public final class HuaweiBand7OsmMapRenderer {
             case NavigationInfoSpec.ACTION_TURN_RIGHT:
             case NavigationInfoSpec.ACTION_TURN_RIGHT_SHARPLY:
                 p.lineTo(cx, turnY);
+                prevX = cx;
+                prevY = turnY;
                 tipX = cx + 48f;
                 tipY = turnY;
                 p.lineTo(tipX, tipY);
                 break;
             case NavigationInfoSpec.ACTION_TURN_RIGHT_SLIGHTLY:
             case NavigationInfoSpec.ACTION_KEEP_RIGHT:
-                p.lineTo(cx, turnY + 12f);
+                prevY = turnY + 12f;
+                p.lineTo(cx, prevY);
+                prevX = cx;
                 tipX = cx + 30f;
                 tipY = turnY - 28f;
                 p.lineTo(tipX, tipY);
@@ -311,27 +495,35 @@ public final class HuaweiBand7OsmMapRenderer {
             case NavigationInfoSpec.ACTION_TURN_LEFT:
             case NavigationInfoSpec.ACTION_TURN_LEFT_SHARPLY:
                 p.lineTo(cx, turnY);
+                prevX = cx;
+                prevY = turnY;
                 tipX = cx - 48f;
                 tipY = turnY;
                 p.lineTo(tipX, tipY);
                 break;
             case NavigationInfoSpec.ACTION_TURN_LEFT_SLIGHTLY:
             case NavigationInfoSpec.ACTION_KEEP_LEFT:
-                p.lineTo(cx, turnY + 12f);
+                prevY = turnY + 12f;
+                p.lineTo(cx, prevY);
+                prevX = cx;
                 tipX = cx - 30f;
                 tipY = turnY - 28f;
                 p.lineTo(tipX, tipY);
                 break;
             case NavigationInfoSpec.ACTION_UTURN_LEFT:
                 p.lineTo(cx, turnY);
-                p.lineTo(cx - 26f, turnY);
+                prevX = cx - 26f;
+                prevY = turnY;
+                p.lineTo(prevX, prevY);
                 tipX = cx - 26f;
                 tipY = turnY + 34f;
                 p.lineTo(tipX, tipY);
                 break;
             case NavigationInfoSpec.ACTION_UTURN_RIGHT:
                 p.lineTo(cx, turnY);
-                p.lineTo(cx + 26f, turnY);
+                prevX = cx + 26f;
+                prevY = turnY;
+                p.lineTo(prevX, prevY);
                 tipX = cx + 26f;
                 tipY = turnY + 34f;
                 p.lineTo(tipX, tipY);
@@ -344,11 +536,54 @@ public final class HuaweiBand7OsmMapRenderer {
         canvas.drawPath(p, outline);
         canvas.drawPath(p, inner);
 
-        // Draw crisp arrowhead aligned with final segment
+        if (action == NavigationInfoSpec.ACTION_FINISH) {
+            drawDestinationPin(canvas, tipX, tipY);
+        } else {
+            float angleRad = (float) Math.atan2(tipY - prevY, tipX - prevX);
+            drawTriangleArrowhead(canvas, tipX, tipY, angleRad, 6.5f);
+        }
+    }
+
+    private static void drawTriangleArrowhead(Canvas canvas, float tipX, float tipY, float angleRad, float size) {
+        float cos = (float) Math.cos(angleRad);
+        float sin = (float) Math.sin(angleRad);
+        float px = -sin;
+        float py = cos;
+
+        Path arrow = new Path();
+        arrow.moveTo(tipX + size * 1.1f * cos, tipY + size * 1.1f * sin);
+        arrow.lineTo(tipX - size * 0.85f * cos + size * px, tipY - size * 0.85f * sin + size * py);
+        arrow.lineTo(tipX - size * 0.85f * cos - size * px, tipY - size * 0.85f * sin - size * py);
+        arrow.close();
+
+        Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        rim.setColor(0xFF004D25);
+        rim.setStyle(Paint.Style.STROKE);
+        rim.setStrokeWidth(1.5f);
+        rim.setStrokeJoin(Paint.Join.MITER);
+        canvas.drawPath(arrow, rim);
+
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         fill.setColor(0xFF00E676);
         fill.setStyle(Paint.Style.FILL);
-        canvas.drawCircle(tipX, tipY, 5.5f, fill);
+        canvas.drawPath(arrow, fill);
+    }
+
+    private static void drawDestinationPin(Canvas canvas, float x, float y) {
+        Paint outer = new Paint(Paint.ANTI_ALIAS_FLAG);
+        outer.setColor(0xFF004D25);
+        outer.setStyle(Paint.Style.FILL);
+        canvas.drawCircle(x, y, 8.5f, outer);
+
+        Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ring.setColor(0xFF00E676);
+        ring.setStyle(Paint.Style.FILL);
+        canvas.drawCircle(x, y, 6.5f, ring);
+
+        Paint core = new Paint(Paint.ANTI_ALIAS_FLAG);
+        core.setColor(Color.WHITE);
+        core.setStyle(Paint.Style.FILL);
+        canvas.drawCircle(x, y, 3.0f, core);
     }
 
     private static void drawUserChevron(Canvas canvas, float cx, float cy) {
@@ -385,6 +620,9 @@ public final class HuaweiBand7OsmMapRenderer {
                                    boolean hasValidGps) {
         boolean urgentTurn = navState != null && navState.active
                 && !Double.isNaN(navState.distanceMeters) && navState.distanceMeters <= 80.0;
+        boolean showTurnGlyph = navState != null && navState.active
+                && navState.action > 0
+                && navState.action != NavigationInfoSpec.ACTION_CONTINUE;
 
         Paint bg = new Paint();
         bg.setColor(0xFF0D1B2A);
@@ -414,16 +652,139 @@ public final class HuaweiBand7OsmMapRenderer {
                     : "Aktifkan GPS untuk peta sekitar";
         }
 
+        float textMaxWidth = showTurnGlyph ? (w - 50f) : (w - 22f);
+
         Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         titlePaint.setColor(Color.WHITE);
         titlePaint.setTypeface(Typeface.DEFAULT_BOLD);
         titlePaint.setTextSize(15f);
-        canvas.drawText(ellipsize(headline, titlePaint, w - 22f), 11f, 25f, titlePaint);
+        canvas.drawText(ellipsize(headline, titlePaint, textMaxWidth), 11f, 25f, titlePaint);
 
         Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         subPaint.setColor(0xFF80CBC4);
         subPaint.setTextSize(11.5f);
-        canvas.drawText(ellipsize(subtitle, subPaint, w - 22f), 11f, 44f, subPaint);
+        canvas.drawText(ellipsize(subtitle, subPaint, textMaxWidth), 11f, 44f, subPaint);
+
+        if (showTurnGlyph) {
+            drawHudTurnGlyph(canvas, w - 21f, 29f, navState.action, urgentTurn ? 0xFFFF9100 : 0xFF00E676);
+        }
+    }
+
+    private static void drawHudTurnGlyph(Canvas canvas, float gx, float gy, int action, int accentColor) {
+        if (action == NavigationInfoSpec.ACTION_FINISH) {
+            Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ring.setColor(accentColor);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(2.4f);
+            canvas.drawCircle(gx, gy, 7f, ring);
+
+            Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+            dot.setColor(Color.WHITE);
+            dot.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(gx, gy, 2.8f, dot);
+            return;
+        }
+
+        Paint stem = new Paint(Paint.ANTI_ALIAS_FLAG);
+        stem.setColor(accentColor);
+        stem.setStyle(Paint.Style.STROKE);
+        stem.setStrokeWidth(2.6f);
+        stem.setStrokeCap(Paint.Cap.ROUND);
+        stem.setStrokeJoin(Paint.Join.ROUND);
+
+        float tipX = gx;
+        float tipY = gy - 9f;
+        float prevX = gx;
+        float prevY = gy + 9f;
+
+        Path p = new Path();
+        switch (action) {
+            case NavigationInfoSpec.ACTION_TURN_LEFT:
+            case NavigationInfoSpec.ACTION_TURN_LEFT_SHARPLY:
+            case NavigationInfoSpec.ACTION_ROUNDABOUT_LEFT:
+                p.moveTo(gx + 3f, gy + 9f);
+                p.lineTo(gx + 3f, gy - 2f);
+                prevX = gx + 3f;
+                prevY = gy - 2f;
+                tipX = gx - 8f;
+                tipY = gy - 2f;
+                p.lineTo(tipX, tipY);
+                break;
+            case NavigationInfoSpec.ACTION_TURN_LEFT_SLIGHTLY:
+            case NavigationInfoSpec.ACTION_KEEP_LEFT:
+                p.moveTo(gx + 4f, gy + 9f);
+                p.lineTo(gx + 4f, gy + 1f);
+                prevX = gx + 4f;
+                prevY = gy + 1f;
+                tipX = gx - 6f;
+                tipY = gy - 8f;
+                p.lineTo(tipX, tipY);
+                break;
+            case NavigationInfoSpec.ACTION_TURN_RIGHT:
+            case NavigationInfoSpec.ACTION_TURN_RIGHT_SHARPLY:
+            case NavigationInfoSpec.ACTION_ROUNDABOUT_RIGHT:
+                p.moveTo(gx - 3f, gy + 9f);
+                p.lineTo(gx - 3f, gy - 2f);
+                prevX = gx - 3f;
+                prevY = gy - 2f;
+                tipX = gx + 8f;
+                tipY = gy - 2f;
+                p.lineTo(tipX, tipY);
+                break;
+            case NavigationInfoSpec.ACTION_TURN_RIGHT_SLIGHTLY:
+            case NavigationInfoSpec.ACTION_KEEP_RIGHT:
+                p.moveTo(gx - 4f, gy + 9f);
+                p.lineTo(gx - 4f, gy + 1f);
+                prevX = gx - 4f;
+                prevY = gy + 1f;
+                tipX = gx + 6f;
+                tipY = gy - 8f;
+                p.lineTo(tipX, tipY);
+                break;
+            case NavigationInfoSpec.ACTION_UTURN_LEFT:
+                p.moveTo(gx + 5f, gy + 9f);
+                p.lineTo(gx + 5f, gy - 5f);
+                p.lineTo(gx - 5f, gy - 5f);
+                prevX = gx - 5f;
+                prevY = gy - 5f;
+                tipX = gx - 5f;
+                tipY = gy + 5f;
+                p.lineTo(tipX, tipY);
+                break;
+            case NavigationInfoSpec.ACTION_UTURN_RIGHT:
+                p.moveTo(gx - 5f, gy + 9f);
+                p.lineTo(gx - 5f, gy - 5f);
+                p.lineTo(gx + 5f, gy - 5f);
+                prevX = gx + 5f;
+                prevY = gy - 5f;
+                tipX = gx + 5f;
+                tipY = gy + 5f;
+                p.lineTo(tipX, tipY);
+                break;
+            default:
+                p.moveTo(gx, gy + 9f);
+                p.lineTo(tipX, tipY);
+                break;
+        }
+        canvas.drawPath(p, stem);
+
+        float ang = (float) Math.atan2(tipY - prevY, tipX - prevX);
+        float cos = (float) Math.cos(ang);
+        float sin = (float) Math.sin(ang);
+        float px = -sin;
+        float py = cos;
+        float hs = 4.2f;
+
+        Path head = new Path();
+        head.moveTo(tipX + hs * 0.9f * cos, tipY + hs * 0.9f * sin);
+        head.lineTo(tipX - hs * 0.8f * cos + hs * 0.85f * px, tipY - hs * 0.8f * sin + hs * 0.85f * py);
+        head.lineTo(tipX - hs * 0.8f * cos - hs * 0.85f * px, tipY - hs * 0.8f * sin - hs * 0.85f * py);
+        head.close();
+
+        Paint headFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        headFill.setColor(accentColor);
+        headFill.setStyle(Paint.Style.FILL);
+        canvas.drawPath(head, headFill);
     }
 
     private static String ellipsize(String text, Paint paint, float maxWidth) {

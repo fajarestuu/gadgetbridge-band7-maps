@@ -86,6 +86,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
     // Kanal 2 (OSM Photo Watch Face) state
     private boolean locationTrackingActive = false;
     private Location lastLocation = null;
+    private boolean hasGpsBearing = false;
     private double lastBearingDeg = 0.0;
     private long lastGpsFixMs = 0L;
 
@@ -253,7 +254,9 @@ public class Band7NavigationBridgeManager implements LocationListener {
         showToast("Mengambil data jalan OpenStreetMap sekitar lokasi Anda...", GB.INFO);
         final double lat = loc.getLatitude();
         final double lon = loc.getLongitude();
-        final double bearing = loc.hasBearing() ? loc.getBearing() : lastBearingDeg;
+        final double bearing = (loc.hasBearing() && (!loc.hasSpeed() || loc.getSpeed() >= 0.8f))
+                ? loc.getBearing()
+                : (hasGpsBearing ? lastBearingDeg : 0.0);
 
         testExecutor.execute(() -> {
             CountDownLatch latch = new CountDownLatch(1);
@@ -299,6 +302,8 @@ public class Band7NavigationBridgeManager implements LocationListener {
         lastUploadHadOsmRoads = false;
         mapUploadedInSession = false;
         lastMapUploadMs = 0L;
+        hasGpsBearing = false;
+        lastBearingDeg = 0.0;
         lastUploadedLocation = null;
         lastUploadedManeuverSig = "";
     }
@@ -405,8 +410,10 @@ public class Band7NavigationBridgeManager implements LocationListener {
 
         if (lastLocation == null) {
             lastLocation = resolveBestLastKnownLocation();
-            if (lastLocation != null && lastLocation.hasBearing()) {
+            if (lastLocation != null && lastLocation.hasBearing()
+                    && (!lastLocation.hasSpeed() || lastLocation.getSpeed() >= 0.8f)) {
                 lastBearingDeg = lastLocation.getBearing();
+                hasGpsBearing = true;
             }
         }
 
@@ -466,11 +473,32 @@ public class Band7NavigationBridgeManager implements LocationListener {
                 || ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private double resolveEffectiveBearingDeg(double lat,
+                                              double lon,
+                                              @Nullable List<OsmOverpassClient.OsmPolyline> roads,
+                                              @Nullable GoogleMapsNavigationParser.NavState navState,
+                                              boolean[] outBearingReliable) {
+        if (hasGpsBearing) {
+            outBearingReliable[0] = true;
+            return lastBearingDeg;
+        }
+        if (navState != null && navState.active) {
+            double compassHint = GoogleMapsNavigationParser.inferCompassBearingDeg(
+                    navState.distanceText + " " + navState.instruction);
+            if (!Double.isNaN(compassHint)) {
+                outBearingReliable[0] = true;
+                return nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmRouteMatcher
+                        .refineBearingWithNearestRoad(lat, lon, roads, compassHint, 50.0);
+            }
+        }
+        outBearingReliable[0] = false;
+        return lastBearingDeg;
+    }
+
     private void evaluateMapRefreshTrigger(boolean osmRoadsJustArrived) {
         boolean hasGps = lastLocation != null;
         double lat = hasGps ? lastLocation.getLatitude() : 0.0;
         double lon = hasGps ? lastLocation.getLongitude() : 0.0;
-        double bearing = lastBearingDeg;
 
         List<OsmOverpassClient.OsmPolyline> roads = hasGps
                 ? getOsmClient().getCachedRoadsAround(lat, lon, cellKey -> mainHandler.post(() -> {
@@ -480,6 +508,10 @@ public class Band7NavigationBridgeManager implements LocationListener {
                 }))
                 : null;
         boolean hasRoadsNow = roads != null && !roads.isEmpty();
+        boolean[] reliable = new boolean[1];
+        double bearing = hasGps
+                ? resolveEffectiveBearingDeg(lat, lon, roads, activeNavState, reliable)
+                : lastBearingDeg;
 
         double distMoved = (hasGps && lastUploadedLocation != null)
                 ? HuaweiBand7OsmMapRenderer.haversineMeters(
@@ -520,8 +552,14 @@ public class Band7NavigationBridgeManager implements LocationListener {
         final boolean hasRoads = snapshotRoads != null && !snapshotRoads.isEmpty();
         final Location uploadedLocSnapshot = lastLocation;
 
+        final boolean[] reliableHolder = new boolean[1];
+        final double effectiveBearing = hasValidGps
+                ? resolveEffectiveBearingDeg(lat, lon, snapshotRoads, snapshotNav, reliableHolder)
+                : bearing;
+        final boolean bearingReliable = hasValidGps && reliableHolder[0];
+
         lastMapUploadMs = SystemClock.elapsedRealtime();
-        lastUploadedBearingDeg = bearing;
+        lastUploadedBearingDeg = effectiveBearing;
         lastUploadedManeuverSig = snapshotNav.active ? snapshotNav.maneuverSignature() : "";
         if (uploadedLocSnapshot != null) {
             lastUploadedLocation = uploadedLocSnapshot;
@@ -529,7 +567,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
 
         support.huaweiPhotoFaceManager.startMapUpload(
                 (w, h, format, frameIndex) -> HuaweiBand7OsmMapRenderer.renderFrame(
-                        w, h, format, lat, lon, bearing, snapshotRoads, snapshotNav, hasValidGps),
+                        w, h, format, lat, lon, effectiveBearing, snapshotRoads, snapshotNav, hasValidGps, bearingReliable),
                 silentToast,
                 (success, message) -> {
                     if (success) {
@@ -560,6 +598,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
 
         if (location.hasBearing() && (!location.hasSpeed() || location.getSpeed() >= 0.8f)) {
             lastBearingDeg = location.getBearing();
+            hasGpsBearing = true;
         } else if (lastLocation != null) {
             double moved = HuaweiBand7OsmMapRenderer.haversineMeters(
                     lastLocation.getLatitude(), lastLocation.getLongitude(),
@@ -568,6 +607,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
                 lastBearingDeg = HuaweiBand7OsmMapRenderer.bearingDegrees(
                         lastLocation.getLatitude(), lastLocation.getLongitude(),
                         location.getLatitude(), location.getLongitude());
+                hasGpsBearing = true;
             }
         }
         lastLocation = location;

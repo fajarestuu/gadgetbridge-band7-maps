@@ -210,4 +210,51 @@ public class TestHuaweiBand7MapsAndroid extends TestBase {
         assertNotNull(errMsg[0]);
         assertFalse(manager.isBusy());
     }
+
+    @Test
+    public void testOsmMapRendererWithSnappedTJunctionAndTriangleArrow() {
+        double centerLat = -6.2000;
+        double centerLon = 106.8400;
+        double dLatNorth = 120.0 / 111_320.0;
+        double dLonWest = 100.0 / (111_320.0 * Math.cos(Math.toRadians(centerLat)));
+
+        OsmOverpassClient.OsmPolyline trunk = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.SECONDARY,
+                "Jl. Raya",
+                new double[]{centerLat - 0.0005, centerLat + 0.0022},
+                new double[]{centerLon, centerLon}
+        );
+        OsmOverpassClient.OsmPolyline leftTurn = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.LOCAL,
+                "Jl. Merdeka",
+                new double[]{centerLat + dLatNorth, centerLat + dLatNorth},
+                new double[]{centerLon, centerLon - dLonWest}
+        );
+        java.util.List<OsmOverpassClient.OsmPolyline> roads = java.util.Arrays.asList(trunk, leftTurn);
+
+        int[] actions = {
+                nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec.ACTION_TURN_LEFT,
+                nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec.ACTION_FINISH,
+                nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec.ACTION_UTURN_RIGHT,
+                nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec.ACTION_CONTINUE
+        };
+        for (int act : actions) {
+            GoogleMapsNavigationParser.NavState nav = new GoogleMapsNavigationParser.NavState(
+                    "120 m", 120.0, "Belok kiri ke Jl. Merdeka", "Jl. Merdeka",
+                    "12.05", "4 mnt • 1,2 km", act, true
+            );
+            HuaweiBand7TestMapRenderer.RenderedMap frame = HuaweiBand7OsmMapRenderer.renderFrame(
+                    194, 368, HuaweiPhotoFaceCodec.Format.RGB565,
+                    centerLat, centerLon, 0.0,
+                    roads, nav, true, false
+            );
+            assertEquals(194 * 368, frame.argbPixels.length);
+            assertTrue(frame.binBytes.length > 16);
+            assertTrue(frame.binBytes.length < 40_000);
+            assertEquals((byte) 0x45, frame.binBytes[0]);
+            assertEquals((byte) 0x23, frame.binBytes[1]);
+            assertEquals((byte) 0x65, frame.binBytes[2]);
+            assertEquals((byte) 0xF5, frame.binBytes[3]);
+        }
+    }
 }

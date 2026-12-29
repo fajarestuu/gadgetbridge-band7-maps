@@ -9,6 +9,7 @@ import java.util.List;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.GoogleMapsNavigationParser;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.HuaweiBand7OsmMapRenderer;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmOverpassClient;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmRouteMatcher;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Watchface;
 import nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.Band7NavigationBridgeManager;
@@ -17,6 +18,14 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.HuaweiPhotoFa
 import static org.junit.Assert.*;
 
 public class TestHuaweiBand7Maps {
+
+    private static double dLat(double meters) {
+        return meters / 111_320.0;
+    }
+
+    private static double dLon(double meters, double refLat) {
+        return meters / (111_320.0 * Math.cos(Math.toRadians(refLat)));
+    }
 
     @Test
     public void testGoogleMapsIndonesianAndEnglishParsing() {
@@ -63,6 +72,19 @@ public class TestHuaweiBand7Maps {
 
         assertFalse(GoogleMapsNavigationParser.fromSpec(new NavigationInfoSpec()).active);
         assertFalse(GoogleMapsNavigationParser.fromSpec(null).active);
+    }
+
+    @Test
+    public void testCompassAndRoadNameMatching() {
+        assertEquals(270.0, GoogleMapsNavigationParser.inferCompassBearingDeg("Ke arah barat"), 0.01);
+        assertEquals(45.0, GoogleMapsNavigationParser.inferCompassBearingDeg("Arah Timur Laut di Jl. Sudirman"), 0.01);
+        assertEquals(225.0, GoogleMapsNavigationParser.inferCompassBearingDeg("Head southwest onto Oak St"), 0.01);
+        assertTrue(Double.isNaN(GoogleMapsNavigationParser.inferCompassBearingDeg("Belok kiri ke Jl. Raya Barat")));
+
+        assertTrue(GoogleMapsNavigationParser.roadNamesMatch("Jl. MH Thamrin", "Jalan MH. Thamrin"));
+        assertTrue(GoogleMapsNavigationParser.roadNamesMatch("Jl. Sudirman", "Jalan Jenderal Sudirman"));
+        assertTrue(GoogleMapsNavigationParser.roadNamesMatch("Gg. Mawar II", "Gang Mawar II"));
+        assertFalse(GoogleMapsNavigationParser.roadNamesMatch("Jl. Melati", "Jl. Anggrek"));
     }
 
     @Test
@@ -132,6 +154,155 @@ public class TestHuaweiBand7Maps {
 
         assertEquals(40.0, HuaweiBand7OsmMapRenderer.bearingDeltaDeg(350.0, 30.0), 0.01);
         assertEquals(350.0, HuaweiBand7OsmMapRenderer.chooseRadiusMeters(null), 0.01);
+
+        // Polyline leaving top of viewport gets cleanly clipped to inset HUD boundary (y = 54 + 12 = 66)
+        List<HuaweiBand7OsmMapRenderer.ProjectedPoint> offscreen = Arrays.asList(
+                new HuaweiBand7OsmMapRenderer.ProjectedPoint(97f, 206f),
+                new HuaweiBand7OsmMapRenderer.ProjectedPoint(97f, -40f)
+        );
+        List<HuaweiBand7OsmMapRenderer.ProjectedPoint> clippedTop =
+                HuaweiBand7OsmMapRenderer.clipRoutePolyline(offscreen, 194, 54f, 257.6f);
+        assertEquals(2, clippedTop.size());
+        assertEquals(97f, clippedTop.get(1).x, 0.5f);
+        assertEquals(66f, clippedTop.get(1).y, 0.5f);
+
+        // In-viewport T-junction turn remains completely unclipped
+        List<HuaweiBand7OsmMapRenderer.ProjectedPoint> inViewTurn = Arrays.asList(
+                new HuaweiBand7OsmMapRenderer.ProjectedPoint(97f, 206f),
+                new HuaweiBand7OsmMapRenderer.ProjectedPoint(97f, 148f),
+                new HuaweiBand7OsmMapRenderer.ProjectedPoint(48f, 148f)
+        );
+        List<HuaweiBand7OsmMapRenderer.ProjectedPoint> clippedTurn =
+                HuaweiBand7OsmMapRenderer.clipRoutePolyline(inViewTurn, 194, 54f, 257.6f);
+        assertEquals(3, clippedTurn.size());
+        assertEquals(48f, clippedTurn.get(2).x, 0.5f);
+    }
+
+    @Test
+    public void testOsmRouteMatcherTurnsAndAmbiguityGate() {
+        double lat = -6.2000;
+        double lon = 106.8400;
+
+        // 1. Curved road forward trunk when CONTINUE
+        OsmOverpassClient.OsmPolyline curvedMain = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.MAJOR,
+                "Jl. Raya Utama",
+                new double[]{lat - dLat(40), lat + dLat(120), lat + dLat(240)},
+                new double[]{lon, lon, lon + dLon(90, lat)}
+        );
+        GoogleMapsNavigationParser.NavState contNav = new GoogleMapsNavigationParser.NavState(
+                "500 m", 500.0, "Tetap di Jl. Raya Utama", "Jl. Raya Utama",
+                "12.00", "", NavigationInfoSpec.ACTION_CONTINUE, true
+        );
+        OsmRouteMatcher.MatchedRoute curvedMatched = OsmRouteMatcher.matchNextManeuver(
+                lat, lon, 0.0, true, 350.0, Collections.singletonList(curvedMain), contNav
+        );
+        assertTrue(curvedMatched.snappedToRoad);
+        assertFalse(curvedMatched.turnMatched);
+        OsmRouteMatcher.LatLonPoint endPt = curvedMatched.pathPoints.get(curvedMatched.pathPoints.size() - 1);
+        assertTrue("Curved trunk should bend east along OSM geometry", endPt.lon > lon + dLon(40, lat));
+
+        // 2. Unambiguous T-junction turn LEFT (with slightly unsnapped 2.5m endpoint)
+        OsmOverpassClient.OsmPolyline trunkRoad = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.SECONDARY,
+                "Jl. Raya",
+                new double[]{lat - dLat(50), lat + dLat(240)},
+                new double[]{lon, lon}
+        );
+        OsmOverpassClient.OsmPolyline leftBranch = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.LOCAL,
+                "Jalan Merdeka",
+                new double[]{lat + dLat(120), lat + dLat(120)},
+                new double[]{lon - dLon(2.5, lat), lon - dLon(110, lat)}
+        );
+        GoogleMapsNavigationParser.NavState leftNav = new GoogleMapsNavigationParser.NavState(
+                "120 m", 120.0, "Belok kiri ke Jl. Merdeka", "Jl. Merdeka",
+                "12.05", "", NavigationInfoSpec.ACTION_TURN_LEFT, true
+        );
+        OsmRouteMatcher.MatchedRoute leftMatched = OsmRouteMatcher.matchNextManeuver(
+                lat, lon, 0.0, true, 200.0, Arrays.asList(trunkRoad, leftBranch), leftNav
+        );
+        assertTrue(leftMatched.snappedToRoad);
+        assertTrue("Should lock onto T-junction left branch", leftMatched.turnMatched);
+        OsmRouteMatcher.LatLonPoint leftTip = leftMatched.pathPoints.get(leftMatched.pathPoints.size() - 1);
+        assertTrue("Turn tip should extend West onto Jl. Merdeka", leftTip.lon < lon - dLon(50, lat));
+
+        // Opposite action (TURN_RIGHT) when only LEFT branch exists -> must reject turning left
+        GoogleMapsNavigationParser.NavState rightNav = new GoogleMapsNavigationParser.NavState(
+                "120 m", 120.0, "Belok kanan", "",
+                "12.05", "", NavigationInfoSpec.ACTION_TURN_RIGHT, true
+        );
+        OsmRouteMatcher.MatchedRoute wrongTurn = OsmRouteMatcher.matchNextManeuver(
+                lat, lon, 0.0, true, 200.0, Arrays.asList(trunkRoad, leftBranch), rightNav
+        );
+        assertTrue(wrongTurn.snappedToRoad);
+        assertFalse(wrongTurn.turnMatched);
+
+        // 3. Strict Ambiguity Gate: two close unnamed left alleys -> refuse to guess
+        OsmOverpassClient.OsmPolyline alley1 = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.LOCAL,
+                "",
+                new double[]{lat + dLat(95), lat + dLat(95)},
+                new double[]{lon, lon - dLon(90, lat)}
+        );
+        OsmOverpassClient.OsmPolyline alley2 = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.LOCAL,
+                "",
+                new double[]{lat + dLat(115), lat + dLat(115)},
+                new double[]{lon, lon - dLon(90, lat)}
+        );
+        GoogleMapsNavigationParser.NavState unnamedLeft = new GoogleMapsNavigationParser.NavState(
+                "105 m", 105.0, "Belok kiri", "",
+                "12.05", "", NavigationInfoSpec.ACTION_TURN_LEFT, true
+        );
+        OsmRouteMatcher.MatchedRoute ambigMatched = OsmRouteMatcher.matchNextManeuver(
+                lat, lon, 0.0, true, 200.0, Arrays.asList(trunkRoad, alley1, alley2), unnamedLeft
+        );
+        assertTrue(ambigMatched.snappedToRoad);
+        assertFalse("Ambiguous unnamed alleys must not guess branch", ambigMatched.turnMatched);
+
+        // 4. Same two close alleys WITH street names -> locks cleanly onto Jl. Mawar
+        OsmOverpassClient.OsmPolyline alleyMelati = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.LOCAL,
+                "Jalan Melati",
+                new double[]{lat + dLat(95), lat + dLat(95)},
+                new double[]{lon, lon - dLon(90, lat)}
+        );
+        OsmOverpassClient.OsmPolyline alleyMawar = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.LOCAL,
+                "Jalan Mawar",
+                new double[]{lat + dLat(115), lat + dLat(115)},
+                new double[]{lon, lon - dLon(90, lat)}
+        );
+        GoogleMapsNavigationParser.NavState mawarLeft = new GoogleMapsNavigationParser.NavState(
+                "105 m", 105.0, "Belok kiri ke Jl. Mawar", "Jl. Mawar",
+                "12.05", "", NavigationInfoSpec.ACTION_TURN_LEFT, true
+        );
+        OsmRouteMatcher.MatchedRoute namedMatched = OsmRouteMatcher.matchNextManeuver(
+                lat, lon, 0.0, true, 200.0, Arrays.asList(trunkRoad, alleyMelati, alleyMawar), mawarLeft
+        );
+        assertTrue(namedMatched.snappedToRoad);
+        assertTrue("Matching street name should break close-alley ambiguity", namedMatched.turnMatched);
+        OsmRouteMatcher.LatLonPoint namedTip = namedMatched.pathPoints.get(namedMatched.pathPoints.size() - 1);
+        assertEquals(lat + dLat(115), namedTip.lat, dLat(5));
+        assertTrue(namedTip.lon < lon - dLon(50, lat));
+
+        // 5. Compass refinement aligns West (270 deg) to a 255 deg WSW street
+        OsmOverpassClient.OsmPolyline wswRoad = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.SECONDARY,
+                "Jl. Barat",
+                new double[]{lat - dLat(26), lat + dLat(26)},
+                new double[]{lon - dLon(97, lat), lon + dLon(97, lat)}
+        );
+        double refined = OsmRouteMatcher.refineBearingWithNearestRoad(
+                lat, lon, Collections.singletonList(wswRoad), 270.0, 50.0);
+        assertEquals(255.0, refined, 3.0);
+
+        // Undirected stationary disambiguation: unique turn North onto Jl. Merdeka fixes orientation
+        OsmRouteMatcher.MatchedRoute undirected = OsmRouteMatcher.matchNextManeuver(
+                lat, lon, 0.0, false, 200.0, Arrays.asList(trunkRoad, leftBranch), leftNav);
+        assertTrue(undirected.turnMatched);
+        assertEquals(0.0, undirected.effectiveBearingDeg, 2.0);
     }
 
     @Test

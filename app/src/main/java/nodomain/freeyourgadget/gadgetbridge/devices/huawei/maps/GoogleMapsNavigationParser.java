@@ -286,6 +286,93 @@ public final class GoogleMapsNavigationParser {
         return trimmed;
     }
 
+    private static final Pattern COMPASS_PATTERN = Pattern.compile(
+            "(?i)\\b(?:ke\\s+arah|arah|menuju(?:\\s+ke)?|head(?:ing)?|go)\\s+"
+                    + "(timur\\s+laut|tenggara|barat\\s+daya|barat\\s+laut|utara|timur|selatan|barat"
+                    + "|north\\s*-?\\s*east|south\\s*-?\\s*east|south\\s*-?\\s*west|north\\s*-?\\s*west"
+                    + "|north|east|south|west)\\b"
+    );
+
+    /**
+     * Parses explicit initial compass bearing phrases like "Ke arah barat" or "Head northeast".
+     * Returns Double.NaN if no explicit heading direction phrase is present.
+     */
+    public static double inferCompassBearingDeg(@Nullable String text) {
+        if (text == null || text.trim().isEmpty()) return Double.NaN;
+        Matcher m = COMPASS_PATTERN.matcher(text.trim());
+        if (!m.find()) return Double.NaN;
+        String dir = m.group(1).toLowerCase(Locale.US).replace("-", " ").replaceAll("\\s+", " ").trim();
+        switch (dir) {
+            case "utara":
+            case "north":
+                return 0.0;
+            case "timur laut":
+            case "north east":
+            case "northeast":
+                return 45.0;
+            case "timur":
+            case "east":
+                return 90.0;
+            case "tenggara":
+            case "south east":
+            case "southeast":
+                return 135.0;
+            case "selatan":
+            case "south":
+                return 180.0;
+            case "barat daya":
+            case "south west":
+            case "southwest":
+                return 225.0;
+            case "barat":
+            case "west":
+                return 270.0;
+            case "barat laut":
+            case "north west":
+            case "northwest":
+                return 315.0;
+            default:
+                return Double.NaN;
+        }
+    }
+
+    /** Normalizes Indonesian & English street names for matching Google Maps instructions against OSM tags. */
+    public static String normalizeRoadName(@Nullable String name) {
+        if (name == null) return "";
+        String s = name.toLowerCase(Locale.US)
+                .replaceAll("[^\\p{IsAlphabetic}\\p{IsDigit}\\s]", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (s.isEmpty()) return "";
+        String[] tokens = s.split(" ");
+        StringBuilder sb = new StringBuilder();
+        for (String tok : tokens) {
+            if (tok.equals("jl") || tok.equals("jln") || tok.equals("jalan")
+                    || tok.equals("gg") || tok.equals("gang")
+                    || tok.equals("st") || tok.equals("street")
+                    || tok.equals("rd") || tok.equals("road")
+                    || tok.equals("ave") || tok.equals("avenue")
+                    || tok.equals("ln") || tok.equals("lane")
+                    || tok.equals("blvd")) {
+                continue;
+            }
+            if (tok.equals("jend")) tok = "jenderal";
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(tok);
+        }
+        return sb.toString().trim();
+    }
+
+    public static boolean roadNamesMatch(@Nullable String rawOrNormA, @Nullable String rawOrNormB) {
+        String a = normalizeRoadName(rawOrNormA);
+        String b = normalizeRoadName(rawOrNormB);
+        if (a.length() < 3 || b.length() < 3) return false;
+        if (a.equals(b)) return true;
+        if (a.length() >= 5 && b.contains(a)) return true;
+        if (b.length() >= 5 && a.contains(b)) return true;
+        return false;
+    }
+
     public static String formatCompactHudHeadline(NavState state) {
         if (state == null || !state.active) return "NAVIGASI AKTIF";
         String label = actionLabelId(state.action);
