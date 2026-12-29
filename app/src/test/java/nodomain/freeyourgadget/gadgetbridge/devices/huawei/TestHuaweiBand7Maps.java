@@ -1,0 +1,170 @@
+package nodomain.freeyourgadget.gadgetbridge.devices.huawei;
+
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.GoogleMapsNavigationParser;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.HuaweiBand7OsmMapRenderer;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmOverpassClient;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Watchface;
+import nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.Band7NavigationBridgeManager;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.HuaweiPhotoFaceManager;
+
+import static org.junit.Assert.*;
+
+public class TestHuaweiBand7Maps {
+
+    @Test
+    public void testGoogleMapsIndonesianAndEnglishParsing() {
+        GoogleMapsNavigationParser.SubTextParts id3 =
+                GoogleMapsNavigationParser.parseSubText("13 mnt · 4,6 km · 11.55 WIB");
+        assertTrue(id3.looksLikeNavigation);
+        assertEquals("11.55", id3.eta);
+        assertEquals("13 mnt • 4,6 km", id3.remainingSummary);
+
+        GoogleMapsNavigationParser.SubTextParts id2 =
+                GoogleMapsNavigationParser.parseSubText("5 mnt • 1,2 km");
+        assertTrue(id2.looksLikeNavigation);
+        assertEquals("5 mnt • 1,2 km", id2.remainingSummary);
+
+        assertFalse(GoogleMapsNavigationParser.parseSubText("Bagikan lokasi Anda").looksLikeNavigation);
+
+        assertEquals(200.0, GoogleMapsNavigationParser.parseDistanceMeters("200 m"), 0.01);
+        assertEquals(1500.0, GoogleMapsNavigationParser.parseDistanceMeters("1,5 km"), 0.01);
+        assertEquals(274.32, GoogleMapsNavigationParser.parseDistanceMeters("300 yd"), 0.1);
+        assertEquals(804.67, GoogleMapsNavigationParser.parseDistanceMeters("0.5 mi"), 0.1);
+
+        assertEquals(NavigationInfoSpec.ACTION_TURN_RIGHT,
+                GoogleMapsNavigationParser.inferActionFromText("Belok kanan ke Jl. MH Thamrin"));
+        assertEquals(NavigationInfoSpec.ACTION_TURN_LEFT_SLIGHTLY,
+                GoogleMapsNavigationParser.inferActionFromText("Serong kiri menuju Jl. Sudirman"));
+        assertEquals(NavigationInfoSpec.ACTION_ROUNDABOUT_RIGHT,
+                GoogleMapsNavigationParser.inferActionFromText("Ambil jalan keluar kanan di bundaran"));
+        assertEquals(NavigationInfoSpec.ACTION_UTURN_LEFT,
+                GoogleMapsNavigationParser.inferActionFromText("Putar balik di perempatan"));
+        assertEquals(NavigationInfoSpec.ACTION_FINISH,
+                GoogleMapsNavigationParser.inferActionFromText("Anda telah tiba di tujuan"));
+
+        NavigationInfoSpec spec = new NavigationInfoSpec();
+        spec.distanceToTurn = "180 m";
+        spec.instruction = "Belok kanan ke Jl. Sudirman";
+        spec.nextAction = 0; // force text inference fallback
+        spec.ETA = "11.55";
+        GoogleMapsNavigationParser.NavState state = GoogleMapsNavigationParser.fromSpec(spec);
+        assertTrue(state.active);
+        assertEquals(180.0, state.distanceMeters, 0.01);
+        assertEquals(NavigationInfoSpec.ACTION_TURN_RIGHT, state.action);
+        assertEquals("Jl. Sudirman", state.roadName);
+        assertEquals("180 m -> KANAN", GoogleMapsNavigationParser.formatCompactHudHeadline(state));
+
+        assertFalse(GoogleMapsNavigationParser.fromSpec(new NavigationInfoSpec()).active);
+        assertFalse(GoogleMapsNavigationParser.fromSpec(null).active);
+    }
+
+    @Test
+    public void testOsmGridQuantizationAndOverpassJsonParsing() throws Exception {
+        double lat = -6.2088;
+        double lon = 106.8456;
+        String key = OsmOverpassClient.cellKeyFor(lat, lon);
+        assertEquals("-621_10684", key);
+
+        double[] bounds = OsmOverpassClient.cellBounds(key);
+        assertEquals(-6.21, bounds[0], 1e-6);
+        assertEquals(106.84, bounds[1], 1e-6);
+        assertEquals(-6.20, bounds[2], 1e-6);
+        assertEquals(106.85, bounds[3], 1e-6);
+
+        // Near northern edge (< 250m from -6.20) should prefetch neighbor
+        List<String> nearBorder = OsmOverpassClient.activeCellsAround(-6.201, 106.845);
+        assertTrue(nearBorder.size() >= 2);
+        assertTrue(nearBorder.contains("-621_10684"));
+        assertTrue(nearBorder.contains("-620_10684"));
+
+        String json = "{"
+                + "\"elements\":["
+                + "{\"type\":\"way\",\"id\":1,\"tags\":{\"highway\":\"primary\",\"name\":\"Jl. Thamrin\"},"
+                + "\"geometry\":[{\"lat\":-6.19,\"lon\":106.82},{\"lat\":-6.20,\"lon\":106.82}]},"
+                + "{\"type\":\"way\",\"id\":2,\"tags\":{\"highway\":\"residential\"},"
+                + "\"geometry\":[{\"lat\":-6.205,\"lon\":106.845},{\"lat\":-6.206,\"lon\":106.846}]},"
+                + "{\"type\":\"way\",\"id\":3,\"tags\":{\"highway\":\"service\"},\"geometry\":[{\"lat\":-6.2,\"lon\":106.8}]},"
+                + "{\"type\":\"node\",\"id\":4,\"lat\":-6.2,\"lon\":106.8}"
+                + "]}";
+        OsmOverpassClient.OsmRoadTile tile = OsmOverpassClient.parseOverpassJson(key, json, 12345L);
+        assertEquals(2, tile.roads.size());
+        assertEquals(OsmOverpassClient.RoadClass.MAJOR, tile.roads.get(0).roadClass);
+        assertEquals("Jl. Thamrin", tile.roads.get(0).name);
+        assertEquals(2, tile.roads.get(0).lats.length);
+        assertEquals(OsmOverpassClient.RoadClass.LOCAL, tile.roads.get(1).roadClass);
+    }
+
+    @Test
+    public void testHeadingUpProjectionAndBearingGeometry() {
+        double centerLat = -6.2000;
+        double centerLon = 106.8400;
+        double northLat = centerLat + (100.0 / 111_320.0);
+        double eastLon = centerLon + (100.0 / (111_320.0 * Math.cos(Math.toRadians(centerLat))));
+
+        // Facing North (0 deg): North is up (smaller Y), East is right (larger X)
+        HuaweiBand7OsmMapRenderer.ProjectedPoint northWhenFacingN =
+                HuaweiBand7OsmMapRenderer.projectPoint(northLat, centerLon, centerLat, centerLon, 0.0, 200.0, 97f, 206f, 97f);
+        assertEquals(97f, northWhenFacingN.x, 0.5f);
+        assertTrue(northWhenFacingN.y < 206f);
+
+        HuaweiBand7OsmMapRenderer.ProjectedPoint eastWhenFacingN =
+                HuaweiBand7OsmMapRenderer.projectPoint(centerLat, eastLon, centerLat, centerLon, 0.0, 200.0, 97f, 206f, 97f);
+        assertTrue(eastWhenFacingN.x > 97f);
+        assertEquals(206f, eastWhenFacingN.y, 0.5f);
+
+        // Facing East (90 deg): East is straight up (x=97, y<206), North is left (x<97)
+        HuaweiBand7OsmMapRenderer.ProjectedPoint eastWhenFacingE =
+                HuaweiBand7OsmMapRenderer.projectPoint(centerLat, eastLon, centerLat, centerLon, 90.0, 200.0, 97f, 206f, 97f);
+        assertEquals(97f, eastWhenFacingE.x, 0.5f);
+        assertTrue(eastWhenFacingE.y < 206f);
+
+        HuaweiBand7OsmMapRenderer.ProjectedPoint northWhenFacingE =
+                HuaweiBand7OsmMapRenderer.projectPoint(northLat, centerLon, centerLat, centerLon, 90.0, 200.0, 97f, 206f, 97f);
+        assertTrue(northWhenFacingE.x < 97f);
+        assertEquals(206f, northWhenFacingE.y, 0.5f);
+
+        assertEquals(40.0, HuaweiBand7OsmMapRenderer.bearingDeltaDeg(350.0, 30.0), 0.01);
+        assertEquals(350.0, HuaweiBand7OsmMapRenderer.chooseRadiusMeters(null), 0.01);
+    }
+
+    @Test
+    public void testGatekeeperAndPreviousWatchfaceSelection() throws Exception {
+        // Gatekeeper checks
+        assertFalse(Band7NavigationBridgeManager.shouldTriggerMapUpload(false, false, 100_000, 0, 20_000, false, 500, 90, true, true));
+        assertFalse(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, true, 100_000, 0, 20_000, false, 500, 90, true, true));
+        assertTrue(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, false, 1000, 0, 20_000, false, 0, 0, false, false));
+        // Inside cooldown window (12s < 20s) even with 300m move -> hold
+        assertFalse(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, false, 12_000, 0, 20_000, true, 300, 0, false, false));
+        // Outside cooldown + >= 100m -> upload
+        assertTrue(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, false, 21_000, 0, 20_000, true, 105, 0, false, false));
+        // Outside cooldown + >= 35 deg turn -> upload
+        assertTrue(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, false, 21_000, 0, 20_000, true, 10, 40, false, false));
+        // Outside cooldown + tiny drift -> skip
+        assertFalse(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, false, 25_000, 0, 20_000, true, 12, 5, false, false));
+        // New OSM tile arrived after 11s -> upload
+        assertTrue(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, false, 11_000, 0, 20_000, true, 5, 0, false, true));
+
+        // Previous non-photo watchface detection matching real Band 7 watchface types
+        Watchface.InstalledWatchfaceInfo photo = new Watchface.InstalledWatchfaceInfo(
+                new HuaweiTLV().put(3, "103029751").put(4, "2.1.9012").put(5, (byte) 0x2A));
+        Watchface.InstalledWatchfaceInfo refreshingCurrent = new Watchface.InstalledWatchfaceInfo(
+                new HuaweiTLV().put(3, "103029707").put(4, "2.1.9").put(5, (byte) 0x05));
+        assertEquals("103029707_2.1.9",
+                HuaweiPhotoFaceManager.selectPreviousNonPhotoWatchface(Arrays.asList(photo, refreshingCurrent)));
+
+        // When Photo Watch Face is currently active (bit 0 = 1 -> 0x2B), should return null
+        Watchface.InstalledWatchfaceInfo photoCurrent = new Watchface.InstalledWatchfaceInfo(
+                new HuaweiTLV().put(3, "103029751").put(4, "2.1.9012").put(5, (byte) 0x2B));
+        Watchface.InstalledWatchfaceInfo refreshingInactive = new Watchface.InstalledWatchfaceInfo(
+                new HuaweiTLV().put(3, "103029707").put(4, "2.1.9").put(5, (byte) 0x04));
+        assertNull(HuaweiPhotoFaceManager.selectPreviousNonPhotoWatchface(
+                Collections.unmodifiableList(Arrays.asList(photoCurrent, refreshingInactive))));
+    }
+}

@@ -247,6 +247,8 @@ public class HuaweiSupportProvider {
 
     protected HuaweiPhotoFaceManager huaweiPhotoFaceManager = new HuaweiPhotoFaceManager(this);
 
+    protected Band7NavigationBridgeManager band7NavigationBridgeManager = new Band7NavigationBridgeManager(this);
+
     //TODO: we need only one instance of manager and all it services.
     protected HuaweiP2PManager huaweiP2PManager = new HuaweiP2PManager(this);
 
@@ -1088,10 +1090,20 @@ public class HuaweiSupportProvider {
                     huaweiPhotoFaceManager.startTestMapUpload();
                     break;
                 case HuaweiConstants.PREF_HUAWEI_RESTORE_PHOTO:
+                case HuaweiConstants.PREF_HUAWEI_RESTORE_MAPS_WATCHFACE:
                     huaweiPhotoFaceManager.restoreOriginalPhotos();
                     break;
                 case HuaweiConstants.PREF_HUAWEI_TEST_TBT_NOTIF:
                     huaweiPhotoFaceManager.startTestTbtNotification();
+                    break;
+                case HuaweiConstants.PREF_HUAWEI_TEST_OSM_MAP:
+                    band7NavigationBridgeManager.testOsmMapAroundCurrentLocation();
+                    break;
+                case HuaweiConstants.PREF_BAND7_MAPS_RENDER_ENABLED:
+                case HuaweiConstants.PREF_BAND7_MAPS_NOTIF_ENABLED:
+                case HuaweiConstants.PREF_BAND7_MAPS_AUTO_RESTORE:
+                case HuaweiConstants.PREF_BAND7_MAPS_REFRESH_INTERVAL:
+                    band7NavigationBridgeManager.onPreferenceChanged(config);
                     break;
                 case ActivityUser.PREF_USER_STEPS_GOAL:
                     new SendFitnessGoalRequest(this).doPerform();
@@ -1438,6 +1450,10 @@ public class HuaweiSupportProvider {
         } catch (IOException e) {
             LOG.error("Sending notification failed", e);
         }
+    }
+
+    public void onSetNavigationInfo(nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec navigationInfoSpec) {
+        band7NavigationBridgeManager.onNavigationInfo(navigationInfoSpec);
     }
 
     public void setDateFormat() {
@@ -2318,6 +2334,8 @@ public class HuaweiSupportProvider {
 
     public void dispose() {
         stopBatteryRunnerDelayed();
+        band7NavigationBridgeManager.dispose();
+        huaweiPhotoFaceManager.dispose();
         huaweiFileDownloadManager.dispose();
         huaweiP2PManager.unregisterAllService();
     }

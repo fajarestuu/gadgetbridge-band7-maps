@@ -4487,4 +4487,20 @@
         <item>transparency</item>
         <item>off</item>
     </string-array>
+
+    <string-array name="band7_maps_refresh_interval_names">
+        <item>15 detik</item>
+        <item>20 detik (Rekomendasi)</item>
+        <item>30 detik</item>
+        <item>45 detik</item>
+        <item>60 detik</item>
+    </string-array>
+
+    <string-array name="band7_maps_refresh_interval_values">
+        <item>15</item>
+        <item>20</item>
+        <item>30</item>
+        <item>45</item>
+        <item>60</item>
+    </string-array>
 </resources>

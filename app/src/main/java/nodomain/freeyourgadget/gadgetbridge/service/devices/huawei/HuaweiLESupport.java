@@ -109,6 +109,11 @@ public class HuaweiLESupport extends AbstractBTLEDeviceSupport {
     }
 
     @Override
+    public void onSetNavigationInfo(nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec navigationInfoSpec) {
+        supportProvider.onSetNavigationInfo(navigationInfoSpec);
+    }
+
+    @Override
     public void onSetTime() {
         supportProvider.onSetTime();
     }

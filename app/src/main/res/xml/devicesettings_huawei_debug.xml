@@ -14,8 +14,8 @@
         <Preference
             android:icon="@drawable/ic_warning"
             android:key="huawei_restore_photo"
-            android:summary="Remove gbmap_* test frames while keeping your original Album photo"
-            android:title="Restore Original Photo Watch Face" />
+            android:summary="Remove gbmap_* test frames and switch back to previous active watchface"
+            android:title="Restore Previous Watchface" />
 
         <Preference
             android:icon="@drawable/ic_notification"

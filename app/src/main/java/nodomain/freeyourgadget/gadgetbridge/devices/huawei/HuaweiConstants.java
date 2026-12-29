@@ -97,6 +97,14 @@ public final class HuaweiConstants {
     public static final String PREF_HUAWEI_TEST_MAP_PHOTO = "huawei_test_map_photo";
     public static final String PREF_HUAWEI_RESTORE_PHOTO = "huawei_restore_photo";
     public static final String PREF_HUAWEI_TEST_TBT_NOTIF = "huawei_test_tbt_notif";
+    public static final String PREF_HUAWEI_TEST_OSM_MAP = "huawei_test_osm_map";
+    public static final String PREF_HUAWEI_RESTORE_MAPS_WATCHFACE = "huawei_restore_maps_watchface";
+    public static final String PREF_HUAWEI_PREVIOUS_WATCHFACE = "huawei_previous_watchface";
+
+    public static final String PREF_BAND7_MAPS_RENDER_ENABLED = "huawei_band7_maps_render_enabled";
+    public static final String PREF_BAND7_MAPS_NOTIF_ENABLED = "huawei_band7_maps_notif_enabled";
+    public static final String PREF_BAND7_MAPS_AUTO_RESTORE = "huawei_band7_maps_auto_restore";
+    public static final String PREF_BAND7_MAPS_REFRESH_INTERVAL = "huawei_band7_maps_refresh_interval";
 
     public static final String PKG_NAME = "com.huawei.devicegroupmanage";
 }

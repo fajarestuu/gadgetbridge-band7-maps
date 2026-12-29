@@ -292,6 +292,7 @@ public class HuaweiCoordinator {
             deviceSpecificSettings.addRootScreen(DeviceSpecificSettingsScreen.WORKOUT, R.xml.devicesettings_workout_send_gps_to_band);
 
         // Other
+        deviceSpecificSettings.addRootScreen(R.xml.devicesettings_huawei_maps);
         deviceSpecificSettings.addRootScreen(R.xml.devicesettings_find_phone);
         deviceSpecificSettings.addRootScreen(R.xml.devicesettings_disable_find_phone_with_dnd);
         deviceSpecificSettings.addRootScreen(R.xml.devicesettings_allow_accept_reject_calls);

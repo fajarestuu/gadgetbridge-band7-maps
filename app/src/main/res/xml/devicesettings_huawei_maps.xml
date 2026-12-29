@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <PreferenceCategory
+        android:key="pref_category_band7_maps"
+        android:title="Band 7 Maps &amp; Navigasi">
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:icon="@drawable/ic_map"
+            android:key="huawei_band7_maps_render_enabled"
+            android:layout="@layout/preference_checkbox"
+            android:summary="Merender peta jalan OpenStreetMap (194x368) ke watchface saat Google Maps aktif"
+            android:title="Navigasi Maps (Render Peta)" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:icon="@drawable/ic_notifications"
+            android:key="huawei_band7_maps_notif_enabled"
+            android:layout="@layout/preference_checkbox"
+            android:summary="Mengirim instruksi belokan &amp; jarak Google Maps via notifikasi instan (02/01 + 02/06)"
+            android:title="Notifikasi Navigasi (TBT)" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:icon="@drawable/ic_watchface"
+            android:key="huawei_band7_maps_auto_restore"
+            android:layout="@layout/preference_checkbox"
+            android:summary="Otomatis mengembalikan watchface sebelumnya saat navigasi Maps berakhir"
+            android:title="Auto-restore Watchface Sebelumnya" />
+
+        <ListPreference
+            android:defaultValue="20"
+            android:entries="@array/band7_maps_refresh_interval_names"
+            android:entryValues="@array/band7_maps_refresh_interval_values"
+            android:icon="@drawable/ic_access_time"
+            android:key="huawei_band7_maps_refresh_interval"
+            android:summary="%s (melindungi memori flash Band 7)"
+            android:title="Jeda Minimal Refresh Gambar Peta" />
+
+        <Preference
+            android:icon="@drawable/ic_navigation"
+            android:key="huawei_test_osm_map"
+            android:summary="Ambil peta jalan OSM sekitar GPS sekarang &amp; kirim 1 frame ke Band 7"
+            android:title="Test Render Peta OSM Sekitar" />
+
+        <Preference
+            android:icon="@drawable/ic_warning"
+            android:key="huawei_restore_maps_watchface"
+            android:summary="Hapus gambar peta uji &amp; aktifkan kembali watchface sebelumnya"
+            android:title="Kembalikan Watchface Sebelumnya" />
+    </PreferenceCategory>
+
+</androidx.preference.PreferenceScreen>

@@ -1181,81 +1181,100 @@ public class GoogleMapsNotificationHandler {
         }));
     }
 
+    private final java.util.Set<String> activeMapsNotificationKeys = new java.util.HashSet<>();
+
     public boolean handle(Context context, StatusBarNotification sbn) {
-        if (sbn.getPackageName().equals("com.google.android.apps.maps")) {
+        if ("com.google.android.apps.maps".equals(sbn.getPackageName())) {
             checkShouldSendNavigation(context);
             if (!shouldSendNavigation) return false;
             Notification notification = sbn.getNotification();
-            if (!NotificationCompat.getLocalOnly(notification))
-                return false; // ignore non-local notifications
-            
-            String distance = (notification.extras.get("android.title")==null) ? "" :
-                    notification.extras.get("android.title").toString(); // eg 100 yd
-            String instruction = (notification.extras.get("android.text")==null) ? "" :
-                    notification.extras.get("android.text").toString(); // eg: High St towards Blah
-            String navLine = (notification.extras.get("android.subText")==null) ? "" :
-                    notification.extras.get("android.subText").toString().replaceAll("\u00A0", " ");  // eg: 13 min · 4.6 mi · 11:55 ETA
-            String[] navLines = navLine.split("·");
-            for (int i = 0; i < navLines.length; i++) navLines[i] = navLines[i].trim();
-            if (navLines.length < 3) return false; // not in the format we expected - might be 'Shared with you' notification
-            // navLines now has at least 3 elements
-            LOG.info("Navigation: " + instruction + "," + distance + "," + navLines[0] + "," + navLines[1] + "," + navLines[2]);
+            boolean localOnly = NotificationCompat.getLocalOnly(notification);
+            boolean isNavCategory = "navigation".equals(notification.category);
+            if (!localOnly && !sbn.isOngoing() && !isNavCategory) {
+                return false; // ignore casual one-off alerts
+            }
+
+            CharSequence titleCs = notification.extras.getCharSequence("android.title");
+            CharSequence textCs = notification.extras.getCharSequence("android.text");
+            if (textCs == null || textCs.length() == 0) {
+                textCs = notification.extras.getCharSequence("android.bigText");
+            }
+            CharSequence subTextCs = notification.extras.getCharSequence("android.subText");
+
+            String distance = (titleCs == null) ? "" : titleCs.toString();
+            String instruction = (textCs == null) ? "" : textCs.toString();
+            String navLine = (subTextCs == null) ? "" : subTextCs.toString().replace('\u00A0', ' ');
+
+            nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.GoogleMapsNavigationParser.SubTextParts subParts =
+                    nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.GoogleMapsNavigationParser.parseSubText(navLine);
+
+            boolean hasDistanceMetric = !Double.isNaN(
+                    nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.GoogleMapsNavigationParser.parseDistanceMeters(distance));
+            if (!subParts.looksLikeNavigation && !isNavCategory && !(sbn.isOngoing() && hasDistanceMetric)) {
+                return false; // not a navigation notification (e.g. 'Shared with you')
+            }
+            if (distance.trim().isEmpty() && instruction.trim().isEmpty()) {
+                return false;
+            }
+
+            LOG.info("Navigation: {}, {}, eta={}, summary={}", instruction, distance, subParts.eta, subParts.remainingSummary);
             int matchedIcon = -1;
-            // getLargeIcon only works in API 23+ - don't try and get icons on older devices
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
                 Icon icon = notification.getLargeIcon();
                 if (icon != null) {
-                    // We convert the icon to a bitmap, then to x 32x32 1bpp which we'll check against known images
                     Drawable drawable = icon.loadDrawable(context);
-                    Bitmap bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888); // Single color bitmap will be created of 1x1 pixel
-                    Canvas canvas = new Canvas(bitmap);
-                    drawable.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
-                    drawable.draw(canvas);
-                    int[] pixelsRGBA = new int[32 * 32];
-                    bitmap.getPixels(pixelsRGBA, 0, 32, 0, 0, 32, 32);
-                    int[] pixelPack = new int[32]; // pixels packed down 1bpp
-                    char[] pixelStringChars = new char[33 * 32];
+                    if (drawable != null) {
+                        Bitmap bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
+                        Canvas canvas = new Canvas(bitmap);
+                        drawable.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+                        drawable.draw(canvas);
+                        int[] pixelsRGBA = new int[32 * 32];
+                        bitmap.getPixels(pixelsRGBA, 0, 32, 0, 0, 32, 32);
+                        int[] pixelPack = new int[32];
+                        char[] pixelStringChars = new char[33 * 32];
 
-                    for (int y = 0; y < 32; y++) {
-                        int pack = 0;
-                        for (int x = 0; x < 32; x++) {
-                            int pixel = ((pixelsRGBA[(y * 32) + x] & 0x80000000) != 0) ? 1 : 0;
-                            pack = (pack << 1) | pixel; // check top bit (=alpha)
-                            pixelStringChars[x + y * 33] = (pixel != 0) ? '1' : '0';
+                        for (int y = 0; y < 32; y++) {
+                            int pack = 0;
+                            for (int x = 0; x < 32; x++) {
+                                int pixel = ((pixelsRGBA[(y * 32) + x] & 0x80000000) != 0) ? 1 : 0;
+                                pack = (pack << 1) | pixel;
+                                pixelStringChars[x + y * 33] = (pixel != 0) ? '1' : '0';
+                            }
+                            pixelStringChars[32 + y * 33] = '\n';
+                            pixelPack[y] = pack;
                         }
-                        pixelStringChars[32 + y * 33] = '\n';
-                        pixelPack[y] = pack;
-                    }
-                    // This is now a printable string showing the image, which we can log if we don't recognise it
-                    String pixelString = new String(pixelStringChars);
+                        String pixelString = new String(pixelStringChars);
 
-                    int bestDiff = 100;
-                    for (int i = 0; i < knownImages.size(); i++) {
-                        IconType knownImage = knownImages.get(i);
-                        int diff = 0;
-                        // Work out how many bits differ over the whole image
-                        for (int j = 0; j < 32; j++)
-                            diff += Integer.bitCount(knownImage.icon[j] ^ pixelPack[j]);
-                        // if it's close enough, match
-                        if (diff < 32 && diff < bestDiff) {
-                            matchedIcon = knownImage.iconType;
-                            bestDiff = diff;
+                        int bestDiff = 100;
+                        for (int i = 0; i < knownImages.size(); i++) {
+                            IconType knownImage = knownImages.get(i);
+                            int diff = 0;
+                            for (int j = 0; j < 32; j++)
+                                diff += Integer.bitCount(knownImage.icon[j] ^ pixelPack[j]);
+                            if (diff < 32 && diff < bestDiff) {
+                                matchedIcon = knownImage.iconType;
+                                bestDiff = diff;
+                            }
                         }
-                    }
-                    if (matchedIcon < 0) {
-                        LOG.info("Icon NEW:\n" + pixelString);
-                        knownImages.add(new IconType(255, pixelPack));
+                        if (matchedIcon < 0) {
+                            LOG.info("Icon NEW:\n" + pixelString);
+                            knownImages.add(new IconType(255, pixelPack));
+                        }
                     }
                 }
             }
+
+            if (matchedIcon < 0 || matchedIcon == 255) {
+                matchedIcon = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.GoogleMapsNavigationParser
+                        .inferActionFromText(instruction + " " + distance);
+            }
+
             NavigationInfoSpec navInfo = new NavigationInfoSpec();
-            if (matchedIcon>=0)
-                navInfo.nextAction = matchedIcon;
+            navInfo.nextAction = matchedIcon;
             navInfo.instruction = instruction;
-            if (distance != null)
-                navInfo.distanceToTurn = distance;
-            if (navLines[2].contains("ETA"))
-              navInfo.ETA = navLines[2].replace("ETA","").trim();
+            navInfo.distanceToTurn = distance;
+            navInfo.ETA = !subParts.eta.isEmpty() ? subParts.eta : subParts.remainingSummary;
+            activeMapsNotificationKeys.add(sbn.getKey());
             GBApplication.deviceService().onSetNavigationInfo(navInfo);
 
             return true;
@@ -1264,13 +1283,19 @@ public class GoogleMapsNotificationHandler {
     }
 
     public boolean handleRemove(StatusBarNotification sbn) {
-        if (sbn.getPackageName().equals("com.google.android.apps.maps")) {
-            if (!shouldSendNavigation) return false;
+        if ("com.google.android.apps.maps".equals(sbn.getPackageName())) {
             Notification notification = sbn.getNotification();
-            if (!NotificationCompat.getLocalOnly(notification))
-                return false; // ignore non-local notifications
-            NavigationInfoSpec navInfo = new NavigationInfoSpec(); // send a blank one to remove
-            GBApplication.deviceService().onSetNavigationInfo(navInfo);
+            boolean wasTracked = activeMapsNotificationKeys.remove(sbn.getKey());
+            boolean isNavNotif = NotificationCompat.getLocalOnly(notification)
+                    || sbn.isOngoing()
+                    || "navigation".equals(notification.category);
+            if (!wasTracked && (!shouldSendNavigation || !isNavNotif)) {
+                return false;
+            }
+            if (activeMapsNotificationKeys.isEmpty()) {
+                NavigationInfoSpec navInfo = new NavigationInfoSpec(); // send a blank one to remove
+                GBApplication.deviceService().onSetNavigationInfo(navInfo);
+            }
             return true;
         }
         return false;

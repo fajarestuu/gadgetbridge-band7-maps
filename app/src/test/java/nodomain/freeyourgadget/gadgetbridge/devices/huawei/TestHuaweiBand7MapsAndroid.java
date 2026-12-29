@@ -1,0 +1,152 @@
+package nodomain.freeyourgadget.gadgetbridge.devices.huawei;
+
+import android.app.Notification;
+import android.content.SharedPreferences;
+import android.os.UserHandle;
+import android.service.notification.StatusBarNotification;
+
+import org.junit.Test;
+import org.mockito.Mockito;
+
+import java.util.Collections;
+
+import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.GoogleMapsNavigationParser;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.HuaweiBand7OsmMapRenderer;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmOverpassClient;
+import nodomain.freeyourgadget.gadgetbridge.externalevents.notifications.GoogleMapsNotificationHandler;
+import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
+import nodomain.freeyourgadget.gadgetbridge.model.DeviceType;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.Band7NavigationBridgeManager;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.HuaweiSupportProvider;
+import nodomain.freeyourgadget.gadgetbridge.test.TestBase;
+
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.when;
+
+public class TestHuaweiBand7MapsAndroid extends TestBase {
+
+    @Test
+    public void testOsmMapRendererProducesCompactRgb565RleFrame() {
+        double centerLat = -6.2088;
+        double centerLon = 106.8456;
+        OsmOverpassClient.OsmPolyline road = new OsmOverpassClient.OsmPolyline(
+                OsmOverpassClient.RoadClass.MAJOR,
+                "Jl. Sudirman",
+                new double[]{centerLat - 0.002, centerLat, centerLat + 0.002},
+                new double[]{centerLon, centerLon, centerLon + 0.001}
+        );
+        GoogleMapsNavigationParser.NavState nav = new GoogleMapsNavigationParser.NavState(
+                "120 m", 120.0, "Belok kanan ke Jl. MH Thamrin", "Jl. MH Thamrin",
+                "14.15", "5 mnt • 1,4 km",
+                nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec.ACTION_TURN_RIGHT, true
+        );
+
+        HuaweiBand7TestMapRenderer.RenderedMap frame = HuaweiBand7OsmMapRenderer.renderFrame(
+                194, 368, HuaweiPhotoFaceCodec.Format.RGB565,
+                centerLat, centerLon, 15.0,
+                Collections.singletonList(road), nav, true
+        );
+        assertEquals(194, frame.width);
+        assertEquals(368, frame.height);
+        assertEquals(194 * 368, frame.argbPixels.length);
+        assertTrue(frame.binBytes.length > 16);
+        assertTrue("Expected compact RLE payload < 40 KB, got " + frame.binBytes.length, frame.binBytes.length < 40_000);
+        // Header magic 45 23 65 F5 (RGB565)
+        assertEquals((byte) 0x45, frame.binBytes[0]);
+        assertEquals((byte) 0x23, frame.binBytes[1]);
+        assertEquals((byte) 0x65, frame.binBytes[2]);
+        assertEquals((byte) 0xF5, frame.binBytes[3]);
+
+        // Offline / no-GPS fallback renders cleanly without crashing
+        HuaweiBand7TestMapRenderer.RenderedMap offline = HuaweiBand7OsmMapRenderer.renderFrame(
+                194, 368, HuaweiPhotoFaceCodec.Format.RGB565,
+                0.0, 0.0, 0.0, null, null, false
+        );
+        assertTrue(offline.binBytes.length > 16);
+    }
+
+    @Test
+    public void testGoogleMapsNotificationHandlerIndonesianAndPromoFilter() {
+        GoogleMapsNotificationHandler handler = new GoogleMapsNotificationHandler();
+
+        Notification navNotif = new Notification.Builder(app)
+                .setContentTitle("150 m")
+                .setContentText("Belok kanan ke Jl. MH Thamrin")
+                .setSubText("8 mnt · 2,4 km · 14.30 WIB")
+                .setOngoing(true)
+                .setCategory("navigation")
+                .setLocalOnly(true)
+                .build();
+
+        StatusBarNotification sbnNav = Mockito.mock(StatusBarNotification.class);
+        when(sbnNav.getPackageName()).thenReturn("com.google.android.apps.maps");
+        when(sbnNav.getNotification()).thenReturn(navNotif);
+        when(sbnNav.isOngoing()).thenReturn(true);
+        when(sbnNav.getKey()).thenReturn("0|com.google.android.apps.maps|1||0");
+
+        assertTrue(handler.handle(app, sbnNav));
+        assertTrue(handler.handleRemove(sbnNav));
+
+        // Promotional / non-navigation Google Maps alert should NOT be hijacked
+        Notification promoNotif = new Notification.Builder(app)
+                .setContentTitle("Bagikan ulasan Anda")
+                .setContentText("Bagaimana kunjungan Anda ke Monas?")
+                .setCategory("recommendation")
+                .build();
+
+        StatusBarNotification sbnPromo = Mockito.mock(StatusBarNotification.class);
+        when(sbnPromo.getPackageName()).thenReturn("com.google.android.apps.maps");
+        when(sbnPromo.getNotification()).thenReturn(promoNotif);
+        when(sbnPromo.isOngoing()).thenReturn(false);
+        when(sbnPromo.getKey()).thenReturn("0|com.google.android.apps.maps|2||0");
+
+        assertFalse(handler.handle(app, sbnPromo));
+    }
+
+    @Test
+    public void testIndependentChannelTogglesPreferences() {
+        String mac = "14:51:20:9E:25:46";
+        GBDevice device = new GBDevice(mac, "Huawei Band 7", "Band 7", null, DeviceType.HUAWEIBAND7);
+        HuaweiSupportProvider support = Mockito.mock(HuaweiSupportProvider.class);
+        when(support.getDevice()).thenReturn(device);
+        when(support.getDeviceMac()).thenReturn(mac);
+        when(support.getContext()).thenReturn(app);
+
+        Band7NavigationBridgeManager bridge = new Band7NavigationBridgeManager(support);
+        SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(mac);
+        prefs.edit().clear().commit();
+
+        // Defaults: both enabled + auto-restore + 20s interval
+        assertTrue(bridge.isRenderMapsEnabled());
+        assertTrue(bridge.isNotifEnabled());
+        assertTrue(bridge.isAutoRestoreEnabled());
+        assertEquals(20_000L, bridge.getMinRefreshIntervalMs());
+
+        // Turn off Maps only -> notifications still enabled
+        prefs.edit()
+                .putBoolean(HuaweiConstants.PREF_BAND7_MAPS_RENDER_ENABLED, false)
+                .putBoolean(HuaweiConstants.PREF_BAND7_MAPS_NOTIF_ENABLED, true)
+                .commit();
+        assertFalse(bridge.isRenderMapsEnabled());
+        assertTrue(bridge.isNotifEnabled());
+
+        // Turn off Notifications only -> Maps enabled
+        prefs.edit()
+                .putBoolean(HuaweiConstants.PREF_BAND7_MAPS_RENDER_ENABLED, true)
+                .putBoolean(HuaweiConstants.PREF_BAND7_MAPS_NOTIF_ENABLED, false)
+                .commit();
+        assertTrue(bridge.isRenderMapsEnabled());
+        assertFalse(bridge.isNotifEnabled());
+
+        // Turn off both
+        prefs.edit()
+                .putBoolean(HuaweiConstants.PREF_BAND7_MAPS_RENDER_ENABLED, false)
+                .putBoolean(HuaweiConstants.PREF_BAND7_MAPS_NOTIF_ENABLED, false)
+                .putString(HuaweiConstants.PREF_BAND7_MAPS_REFRESH_INTERVAL, "45")
+                .commit();
+        assertFalse(bridge.isRenderMapsEnabled());
+        assertFalse(bridge.isNotifEnabled());
+        assertEquals(45_000L, bridge.getMinRefreshIntervalMs());
+    }
+}

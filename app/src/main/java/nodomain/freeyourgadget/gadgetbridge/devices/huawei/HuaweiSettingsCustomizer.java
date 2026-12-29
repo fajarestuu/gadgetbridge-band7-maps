@@ -107,10 +107,17 @@ public class HuaweiSettingsCustomizer implements DeviceSpecificSettingsCustomize
         handler.addPreferenceHandlerFor(PREF_HUAWEI_DEBUG_REQUEST);
         handler.addPreferenceHandlerFor(PREF_HUAWEI_CONTINUOUS_SKIN_TEMPERATURE_MEASUREMENT);
 
+        handler.addPreferenceHandlerFor(HuaweiConstants.PREF_BAND7_MAPS_RENDER_ENABLED);
+        handler.addPreferenceHandlerFor(HuaweiConstants.PREF_BAND7_MAPS_NOTIF_ENABLED);
+        handler.addPreferenceHandlerFor(HuaweiConstants.PREF_BAND7_MAPS_AUTO_RESTORE);
+        handler.addPreferenceHandlerFor(HuaweiConstants.PREF_BAND7_MAPS_REFRESH_INTERVAL);
+
         final String[] pocKeys = new String[]{
                 HuaweiConstants.PREF_HUAWEI_TEST_MAP_PHOTO,
                 HuaweiConstants.PREF_HUAWEI_RESTORE_PHOTO,
-                HuaweiConstants.PREF_HUAWEI_TEST_TBT_NOTIF
+                HuaweiConstants.PREF_HUAWEI_TEST_TBT_NOTIF,
+                HuaweiConstants.PREF_HUAWEI_TEST_OSM_MAP,
+                HuaweiConstants.PREF_HUAWEI_RESTORE_MAPS_WATCHFACE
         };
         for (final String pocKey : pocKeys) {
             final Preference pocPref = handler.findPreference(pocKey);
