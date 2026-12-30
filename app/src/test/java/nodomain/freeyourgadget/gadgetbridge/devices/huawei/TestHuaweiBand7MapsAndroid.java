@@ -117,11 +117,11 @@ public class TestHuaweiBand7MapsAndroid extends TestBase {
         SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(mac);
         prefs.edit().clear().commit();
 
-        // Defaults: both enabled + auto-restore + 20s interval
+        // Defaults: both enabled + auto-restore + 15s interval
         assertTrue(bridge.isRenderMapsEnabled());
         assertTrue(bridge.isNotifEnabled());
         assertTrue(bridge.isAutoRestoreEnabled());
-        assertEquals(20_000L, bridge.getMinRefreshIntervalMs());
+        assertEquals(15_000L, bridge.getMinRefreshIntervalMs());
 
         // Turn off Maps only -> notifications still enabled
         prefs.edit()

@@ -719,7 +719,9 @@ public class HuaweiPhotoFaceManager {
                             resetUploadWatchdog();
                         }
                     }
-                    support.huaweiUploadManager.setDeviceBusy();
+                    if (!currentUploadSilent) {
+                        support.huaweiUploadManager.setDeviceBusy();
+                    }
                     LOG.info("PhotoFace 28/04 upload started");
                 }
 
@@ -730,7 +732,9 @@ public class HuaweiPhotoFaceManager {
                             resetUploadWatchdog();
                         }
                     }
-                    support.onUploadProgress(nodomain.freeyourgadget.gadgetbridge.R.string.updatefirmwareoperation_update_in_progress, progress, true);
+                    if (!currentUploadSilent) {
+                        support.onUploadProgress(nodomain.freeyourgadget.gadgetbridge.R.string.updatefirmwareoperation_update_in_progress, progress, true);
+                    }
                 }
 
                 @Override
@@ -742,8 +746,10 @@ public class HuaweiPhotoFaceManager {
                         }
                     }
                     tUploadDoneMs = SystemClock.elapsedRealtime();
-                    support.huaweiUploadManager.unsetDeviceBusy();
-                    support.onUploadProgress(nodomain.freeyourgadget.gadgetbridge.R.string.updatefirmwareoperation_update_complete, 100, false);
+                    if (!currentUploadSilent) {
+                        support.huaweiUploadManager.unsetDeviceBusy();
+                        support.onUploadProgress(nodomain.freeyourgadget.gadgetbridge.R.string.updatefirmwareoperation_update_complete, 100, false);
+                    }
                     LOG.info("PhotoFace 28/07 upload complete in {}ms; waiting for 27/05 report=4",
                             (tUploadDoneMs - tUploadStartMs));
                     mainHandler.removeCallbacks(confirmFallbackRunnable);

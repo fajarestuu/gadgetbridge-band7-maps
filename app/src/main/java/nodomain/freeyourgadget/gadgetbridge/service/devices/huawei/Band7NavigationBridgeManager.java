@@ -62,10 +62,13 @@ public class Band7NavigationBridgeManager implements LocationListener {
     private static final String GMAPS_PACKAGE = "com.google.android.apps.maps";
     private static final String NAV_CHANNEL_ID = "navigation";
     private static final long MIN_TBT_INTERVAL_MS = 1_500L;
-    private static final long DEFAULT_MAP_REFRESH_INTERVAL_MS = 20_000L;
+    private static final long DEFAULT_MAP_REFRESH_INTERVAL_MS = 15_000L;
     private static final long STALE_MAP_REFRESH_INTERVAL_MS = 60_000L;
+    private static final long MIN_URGENT_TURN_GAP_MS = 3_500L;
     private static final double MIN_DISTANCE_TRIGGER_METERS = 100.0;
     private static final double MIN_BEARING_TRIGGER_DEG = 35.0;
+    private static final double PRELOAD_TURN_METERS = 260.0;
+    private static final double FREEZE_TURN_METERS = 140.0;
 
     private final HuaweiSupportProvider support;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -93,11 +96,13 @@ public class Band7NavigationBridgeManager implements LocationListener {
     private boolean hasUploadedMapFrame = false;
     private boolean lastUploadHadOsmRoads = false;
     private boolean mapUploadedInSession = false;
+    private boolean pendingUrgentTurnRefresh = false;
     private long lastMapUploadMs = 0L;
     private long lastLiveErrorToastMs = 0L;
     private Location lastUploadedLocation = null;
     private double lastUploadedBearingDeg = 0.0;
     private String lastUploadedManeuverSig = "";
+    private String lastUploadedPreloadedTurnSig = "";
 
     public Band7NavigationBridgeManager(HuaweiSupportProvider support) {
         this.support = support;
@@ -128,7 +133,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
     public long getMinRefreshIntervalMs() {
         SharedPreferences prefs = getDevicePrefs();
         if (prefs == null) return DEFAULT_MAP_REFRESH_INTERVAL_MS;
-        String raw = prefs.getString(HuaweiConstants.PREF_BAND7_MAPS_REFRESH_INTERVAL, "20");
+        String raw = prefs.getString(HuaweiConstants.PREF_BAND7_MAPS_REFRESH_INTERVAL, "15");
         try {
             long sec = Long.parseLong(raw);
             return Math.max(10_000L, Math.min(120_000L, sec * 1000L));
@@ -147,7 +152,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
         return GBApplication.getDeviceSpecificSharedPrefs(mac);
     }
 
-    /** Gatekeeper pure logic for deciding whether a new Photo Watch Face frame should be uploaded. */
+    /** Gatekeeper pure logic (legacy signature kept for compatibility). */
     public static boolean shouldTriggerMapUpload(boolean renderEnabled,
                                                  boolean photoFaceBusy,
                                                  long nowMs,
@@ -158,6 +163,40 @@ public class Band7NavigationBridgeManager implements LocationListener {
                                                  double bearingDeltaDeg,
                                                  boolean maneuverChangedNearTurn,
                                                  boolean osmRoadsNewlyAvailable) {
+        return shouldTriggerMapUpload(
+                renderEnabled,
+                photoFaceBusy,
+                nowMs,
+                lastUploadMs,
+                minIntervalMs,
+                hasUploadedFrameYet,
+                distanceMovedMeters,
+                bearingDeltaDeg,
+                maneuverChangedNearTurn,
+                false,
+                false,
+                osmRoadsNewlyAvailable
+        );
+    }
+
+    /**
+     * 3-Zone gatekeeper:
+     * 1. Pre-load turn (<= 260m) or post-turn maneuver change: bypasses 15s cruise cooldown (respects 3.5s BLE gap).
+     * 2. Freeze zone (<= 140m) when turn frame is already on watch: holds image updates so "Memuat..." won't cover the turn.
+     * 3. Cruise zone: refreshes every minIntervalMs (default 15s) on distance/bearing/stale thresholds.
+     */
+    public static boolean shouldTriggerMapUpload(boolean renderEnabled,
+                                                 boolean photoFaceBusy,
+                                                 long nowMs,
+                                                 long lastUploadMs,
+                                                 long minIntervalMs,
+                                                 boolean hasUploadedFrameYet,
+                                                 double distanceMovedMeters,
+                                                 double bearingDeltaDeg,
+                                                 boolean urgentTurnPreload,
+                                                 boolean inTurnFreezeZone,
+                                                 boolean postTurnRecovery,
+                                                 boolean osmRoadsNewlyAvailable) {
         if (!renderEnabled || photoFaceBusy) {
             return false;
         }
@@ -165,6 +204,12 @@ public class Band7NavigationBridgeManager implements LocationListener {
             return true;
         }
         long elapsed = nowMs - lastUploadMs;
+        if ((urgentTurnPreload || postTurnRecovery) && elapsed >= MIN_URGENT_TURN_GAP_MS) {
+            return true;
+        }
+        if (inTurnFreezeZone) {
+            return false;
+        }
         if (osmRoadsNewlyAvailable && elapsed >= Math.max(8_000L, minIntervalMs / 2L)) {
             return true;
         }
@@ -173,7 +218,6 @@ public class Band7NavigationBridgeManager implements LocationListener {
         }
         return distanceMovedMeters >= MIN_DISTANCE_TRIGGER_METERS
                 || bearingDeltaDeg >= MIN_BEARING_TRIGGER_DEG
-                || maneuverChangedNearTurn
                 || elapsed >= STALE_MAP_REFRESH_INTERVAL_MS;
     }
 
@@ -301,11 +345,13 @@ public class Band7NavigationBridgeManager implements LocationListener {
         hasUploadedMapFrame = false;
         lastUploadHadOsmRoads = false;
         mapUploadedInSession = false;
+        pendingUrgentTurnRefresh = false;
         lastMapUploadMs = 0L;
         hasGpsBearing = false;
         lastBearingDeg = 0.0;
         lastUploadedLocation = null;
         lastUploadedManeuverSig = "";
+        lastUploadedPreloadedTurnSig = "";
     }
 
     private void maybeSendTbtNotification(GoogleMapsNavigationParser.NavState navState) {
@@ -520,26 +566,45 @@ public class Band7NavigationBridgeManager implements LocationListener {
         double bearingDelta = hasUploadedMapFrame
                 ? HuaweiBand7OsmMapRenderer.bearingDeltaDeg(lastUploadedBearingDeg, bearing)
                 : 0.0;
-        boolean nearTurnManeuverChanged = activeNavState.active
-                && !Double.isNaN(activeNavState.distanceMeters)
-                && activeNavState.distanceMeters <= 150.0
-                && !activeNavState.maneuverSignature().equals(lastUploadedManeuverSig);
+        String currentSig = activeNavState.active ? activeNavState.maneuverSignature() : "";
+        boolean hasDist = activeNavState.active && !Double.isNaN(activeNavState.distanceMeters);
+        boolean isTurnAction = activeNavState.active
+                && activeNavState.action != nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec.ACTION_CONTINUE;
+        boolean urgentTurnPreload = isTurnAction
+                && hasDist
+                && activeNavState.distanceMeters <= PRELOAD_TURN_METERS
+                && !currentSig.equals(lastUploadedPreloadedTurnSig);
+        boolean inTurnFreezeZone = isTurnAction
+                && hasDist
+                && activeNavState.distanceMeters <= FREEZE_TURN_METERS
+                && currentSig.equals(lastUploadedPreloadedTurnSig);
+        boolean postTurnRecovery = hasUploadedMapFrame
+                && !currentSig.isEmpty()
+                && !currentSig.equals(lastUploadedManeuverSig);
+
+        boolean busy = support.huaweiPhotoFaceManager.isBusy();
+        if (busy && (urgentTurnPreload || postTurnRecovery)) {
+            pendingUrgentTurnRefresh = true;
+        }
 
         long now = SystemClock.elapsedRealtime();
         boolean shouldUpload = shouldTriggerMapUpload(
                 isRenderMapsEnabled(),
-                support.huaweiPhotoFaceManager.isBusy(),
+                busy,
                 now,
                 lastMapUploadMs,
                 getMinRefreshIntervalMs(),
                 hasUploadedMapFrame,
                 distMoved,
                 bearingDelta,
-                nearTurnManeuverChanged,
+                urgentTurnPreload,
+                inTurnFreezeZone,
+                postTurnRecovery,
                 osmRoadsJustArrived && !lastUploadHadOsmRoads && hasRoadsNow
         );
 
         if (shouldUpload) {
+            pendingUrgentTurnRefresh = false;
             uploadLiveOsmFrame(lat, lon, bearing, hasGps, true);
         }
     }
@@ -560,7 +625,13 @@ public class Band7NavigationBridgeManager implements LocationListener {
 
         lastMapUploadMs = SystemClock.elapsedRealtime();
         lastUploadedBearingDeg = effectiveBearing;
-        lastUploadedManeuverSig = snapshotNav.active ? snapshotNav.maneuverSignature() : "";
+        String snapSig = snapshotNav.active ? snapshotNav.maneuverSignature() : "";
+        lastUploadedManeuverSig = snapSig;
+        if (snapshotNav.active
+                && !Double.isNaN(snapshotNav.distanceMeters)
+                && snapshotNav.distanceMeters <= PRELOAD_TURN_METERS) {
+            lastUploadedPreloadedTurnSig = snapSig;
+        }
         if (uploadedLocSnapshot != null) {
             lastUploadedLocation = uploadedLocSnapshot;
         }
@@ -574,6 +645,15 @@ public class Band7NavigationBridgeManager implements LocationListener {
                         hasUploadedMapFrame = true;
                         lastUploadHadOsmRoads = hasRoads;
                         mapUploadedInSession = true;
+                        lastMapUploadMs = SystemClock.elapsedRealtime();
+                        if (pendingUrgentTurnRefresh) {
+                            pendingUrgentTurnRefresh = false;
+                            mainHandler.post(() -> {
+                                if (activeNavState.active && isRenderMapsEnabled()) {
+                                    evaluateMapRefreshTrigger(false);
+                                }
+                            });
+                        }
                     } else if (silentToast && !hasUploadedMapFrame && message != null
                             && !"busy".equals(message) && !"disconnected".equals(message)) {
                         long errNow = SystemClock.elapsedRealtime();

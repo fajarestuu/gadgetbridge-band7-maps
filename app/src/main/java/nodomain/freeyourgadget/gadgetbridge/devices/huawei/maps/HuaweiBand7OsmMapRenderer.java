@@ -230,7 +230,7 @@ public final class HuaweiBand7OsmMapRenderer {
                                          double radiusMeters,
                                          float mapCenterX,
                                          float mapCenterY) {
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint paint = new Paint();
         paint.setColor(color);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);

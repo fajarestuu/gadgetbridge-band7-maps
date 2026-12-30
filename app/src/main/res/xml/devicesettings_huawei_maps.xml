@@ -30,7 +30,7 @@
             android:title="Auto-restore Watchface Sebelumnya" />
 
         <ListPreference
-            android:defaultValue="20"
+            android:defaultValue="15"
             android:entries="@array/band7_maps_refresh_interval_names"
             android:entryValues="@array/band7_maps_refresh_interval_values"
             android:icon="@drawable/ic_access_time"

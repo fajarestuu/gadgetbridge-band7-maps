@@ -320,7 +320,21 @@ public class TestHuaweiBand7Maps {
         // Outside cooldown + tiny drift -> skip
         assertFalse(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, false, 25_000, 0, 20_000, true, 12, 5, false, false));
         // New OSM tile arrived after 11s -> upload
-        assertTrue(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, false, 11_000, 0, 20_000, true, 5, 0, false, true));
+        assertTrue(Band7NavigationBridgeManager.shouldTriggerMapUpload(true, false, 11_000, 0, 15_000, true, 5, 0, false, true));
+
+        // 3-Zone gatekeeper checks:
+        // Pre-load urgent turn (<= 260m) bypasses 15s cruise cooldown after 4s BLE gap
+        assertTrue(Band7NavigationBridgeManager.shouldTriggerMapUpload(
+                true, false, 4_000, 0, 15_000, true, 20, 0, true, false, false, false));
+        // Inside 3.5s BLE safety gap -> hold even for urgent turn
+        assertFalse(Band7NavigationBridgeManager.shouldTriggerMapUpload(
+                true, false, 2_500, 0, 15_000, true, 20, 0, true, false, false, false));
+        // Inside <= 140m turn freeze zone -> hold even if 16s elapsed and 120m moved
+        assertFalse(Band7NavigationBridgeManager.shouldTriggerMapUpload(
+                true, false, 16_000, 0, 15_000, true, 120, 45, false, true, false, false));
+        // Post-turn recovery (maneuver changed) unfreezes and bypasses 15s cooldown after 4s
+        assertTrue(Band7NavigationBridgeManager.shouldTriggerMapUpload(
+                true, false, 4_000, 0, 15_000, true, 30, 60, false, false, true, false));
 
         // Previous non-photo watchface detection matching real Band 7 watchface types
         Watchface.InstalledWatchfaceInfo photo = new Watchface.InstalledWatchfaceInfo(
