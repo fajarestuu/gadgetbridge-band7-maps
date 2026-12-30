@@ -340,11 +340,17 @@ public class GBDeviceAdapterv2 extends ListAdapter<GBDevice, GBDeviceAdapterv2.V
 
         holder.deviceNameLabel.setText(getUniqueDeviceName(device));
 
+        boolean isDefaultNav = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession
+                .isDefaultNavigationDevice(device);
         if (device.isBusy()) {
             holder.deviceStatusLabel.setText(device.getBusyTask());
             holder.busyIndicator.setVisibility(View.VISIBLE);
         } else {
-            holder.deviceStatusLabel.setText(device.getStateString(context));
+            String stateText = device.getStateString(context);
+            if (isDefaultNav) {
+                stateText = stateText + " • Default Navigation Device";
+            }
+            holder.deviceStatusLabel.setText(stateText);
             holder.busyIndicator.setVisibility(View.INVISIBLE);
         }
 
@@ -869,6 +875,14 @@ public class GBDeviceAdapterv2 extends ListAdapter<GBDevice, GBDeviceAdapterv2.V
         menu.getMenu().findItem(R.id.controlcenter_device_submenu_show_details).setEnabled(showInfoIcon);
         menu.getMenu().findItem(R.id.controlcenter_device_submenu_installer).setEnabled(deviceConnected);
         menu.getMenu().findItem(R.id.controlcenter_device_submenu_installer).setVisible(showInstallerItem(device));
+        final boolean isCurrentDefaultNav = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession
+                .isDefaultNavigationDevice(device);
+        MenuItem defaultNavItem = menu.getMenu().findItem(R.id.controlcenter_device_submenu_default_nav);
+        if (defaultNavItem != null) {
+            defaultNavItem.setTitle(isCurrentDefaultNav
+                    ? "Hapus Default Navigation Device"
+                    : "Jadikan Default Navigation Device");
+        }
 
         menu.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override
@@ -886,6 +900,19 @@ public class GBDeviceAdapterv2 extends ListAdapter<GBDevice, GBDeviceAdapterv2.V
                         GBApplication.deviceService(device).disconnect();
                     }
                     removeFromLastDeviceAddressesPref(device);
+                    return true;
+                } else if (itemId == R.id.controlcenter_device_submenu_default_nav) {
+                    if (isCurrentDefaultNav) {
+                        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession
+                                .setDefaultNavigationDeviceMac("");
+                        GB.toast(context, "Default Navigation Device dihapus", Toast.LENGTH_SHORT, GB.INFO);
+                    } else {
+                        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession
+                                .setDefaultNavigationDeviceMac(device.getAddress());
+                        GB.toast(context, getUniqueDeviceName(device) + " diset sebagai Default Navigation Device",
+                                Toast.LENGTH_SHORT, GB.INFO);
+                    }
+                    notifyDataSetChanged();
                     return true;
                 } else if (itemId == R.id.controlcenter_device_submenu_set_alias) {
                     showSetAliasDialog(device);

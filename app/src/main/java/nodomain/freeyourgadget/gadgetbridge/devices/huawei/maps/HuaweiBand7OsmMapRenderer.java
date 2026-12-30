@@ -138,6 +138,26 @@ public final class HuaweiBand7OsmMapRenderer {
                                           @Nullable GoogleMapsNavigationParser.NavState navState,
                                           boolean hasValidGps,
                                           boolean bearingReliable) {
+        return renderFrame(
+                width, height, format, centerLat, centerLon, bearingDeg,
+                roads, navState, hasValidGps, bearingReliable,
+                null, null, 0
+        );
+    }
+
+    public static RenderedMap renderFrame(int width,
+                                          int height,
+                                          HuaweiPhotoFaceCodec.Format format,
+                                          double centerLat,
+                                          double centerLon,
+                                          double bearingDeg,
+                                          @Nullable List<OsmOverpassClient.OsmPolyline> roads,
+                                          @Nullable GoogleMapsNavigationParser.NavState navState,
+                                          boolean hasValidGps,
+                                          boolean bearingReliable,
+                                          @Nullable List<OsmRouteMatcher.LatLonPoint> activeRoutePolyline,
+                                          @Nullable List<Band7NavigationSession.TrafficSegment> trafficSegments,
+                                          int trafficDelaySec) {
         int w = width > 0 ? width : HuaweiBand7TestMapRenderer.DEFAULT_WIDTH;
         int h = height > 0 ? height : HuaweiBand7TestMapRenderer.DEFAULT_HEIGHT;
 
@@ -153,10 +173,20 @@ public final class HuaweiBand7OsmMapRenderer {
         float mapCenterY = h * 0.56f;
         double radiusMeters = chooseRadiusMeters(navState);
 
-        OsmRouteMatcher.MatchedRoute matchedRoute = (hasValidGps && navState != null && navState.active)
-                ? OsmRouteMatcher.matchNextManeuver(
-                        centerLat, centerLon, bearingDeg, bearingReliable, radiusMeters, roads, navState)
-                : OsmRouteMatcher.MatchedRoute.unmatched(bearingDeg);
+        OsmRouteMatcher.MatchedRoute matchedRoute;
+        if (hasValidGps && navState != null && navState.active
+                && activeRoutePolyline != null && activeRoutePolyline.size() >= 2) {
+            matchedRoute = sliceRouteAhead(
+                    centerLat, centerLon, bearingDeg,
+                    radiusMeters, activeRoutePolyline,
+                    navState.action == NavigationInfoSpec.ACTION_FINISH
+            );
+        } else if (hasValidGps && navState != null && navState.active) {
+            matchedRoute = OsmRouteMatcher.matchNextManeuver(
+                    centerLat, centerLon, bearingDeg, bearingReliable, radiusMeters, roads, navState);
+        } else {
+            matchedRoute = OsmRouteMatcher.MatchedRoute.unmatched(bearingDeg);
+        }
 
         double effectiveBearing = (!bearingReliable && matchedRoute.turnMatched)
                 ? matchedRoute.effectiveBearingDeg
@@ -192,10 +222,20 @@ public final class HuaweiBand7OsmMapRenderer {
                 drawManeuverVectorOverlay(canvas, mapCenterX, mapCenterY, navState);
             }
         }
+
+        boolean hasHeavyTraffic = false;
+        if (hasValidGps && trafficSegments != null && !trafficSegments.isEmpty()) {
+            hasHeavyTraffic = drawTrafficOverlay(
+                    canvas, trafficSegments, w, h,
+                    centerLat, centerLon, effectiveBearing, radiusMeters,
+                    mapCenterX, mapCenterY
+            );
+        }
+
         drawUserChevron(canvas, mapCenterX, mapCenterY);
         canvas.restore();
 
-        drawTopHud(canvas, w, hudBottom, navState, drewRoads, hasValidGps);
+        drawTopHud(canvas, w, hudBottom, navState, drewRoads, hasValidGps, hasHeavyTraffic, trafficDelaySec);
 
         // Subtle divider above bottom clock safe zone
         Paint safeLine = new Paint();
@@ -612,12 +652,120 @@ public final class HuaweiBand7OsmMapRenderer {
         canvas.drawPath(in, fill);
     }
 
+    private static OsmRouteMatcher.MatchedRoute sliceRouteAhead(double centerLat,
+                                                              double centerLon,
+                                                              double bearingDeg,
+                                                              double radiusMeters,
+                                                              List<OsmRouteMatcher.LatLonPoint> polyline,
+                                                              boolean isFinish) {
+        int nearestIdx = 0;
+        double bestDist = Double.MAX_VALUE;
+        for (int i = 0; i < polyline.size(); i++) {
+            OsmRouteMatcher.LatLonPoint p = polyline.get(i);
+            double d = haversineMeters(centerLat, centerLon, p.lat, p.lon);
+            if (d < bestDist) {
+                bestDist = d;
+                nearestIdx = i;
+            }
+        }
+        List<OsmRouteMatcher.LatLonPoint> ahead = new ArrayList<>();
+        ahead.add(new OsmRouteMatcher.LatLonPoint(centerLat, centerLon));
+        double accum = 0.0;
+        double maxSpan = Math.max(radiusMeters * 1.8, 550.0);
+        OsmRouteMatcher.LatLonPoint prev = ahead.get(0);
+        for (int i = nearestIdx; i < polyline.size(); i++) {
+            OsmRouteMatcher.LatLonPoint p = polyline.get(i);
+            double seg = haversineMeters(prev.lat, prev.lon, p.lat, p.lon);
+            if (seg >= 1.5 || i == polyline.size() - 1) {
+                ahead.add(p);
+                accum += seg;
+                prev = p;
+                if (accum >= maxSpan) break;
+            }
+        }
+        if (ahead.size() < 2 && nearestIdx + 1 < polyline.size()) {
+            ahead.add(polyline.get(nearestIdx + 1));
+        }
+        boolean reachedEnd = isFinish && (polyline.size() - 1 - nearestIdx) <= 6;
+        return new OsmRouteMatcher.MatchedRoute(
+                ahead.size() >= 2,
+                true,
+                reachedEnd,
+                centerLat,
+                centerLon,
+                bearingDeg,
+                ahead
+        );
+    }
+
+    private static boolean drawTrafficOverlay(Canvas canvas,
+                                              List<Band7NavigationSession.TrafficSegment> segments,
+                                              int w,
+                                              int h,
+                                              double centerLat,
+                                              double centerLon,
+                                              double bearingDeg,
+                                              double radiusMeters,
+                                              float mapCenterX,
+                                              float mapCenterY) {
+        Paint orangePaint = new Paint();
+        orangePaint.setColor(0xFFFF9100);
+        orangePaint.setStyle(Paint.Style.STROKE);
+        orangePaint.setStrokeCap(Paint.Cap.ROUND);
+        orangePaint.setStrokeJoin(Paint.Join.ROUND);
+        orangePaint.setStrokeWidth(4.5f);
+
+        Paint redPaint = new Paint();
+        redPaint.setColor(0xFFFF1744);
+        redPaint.setStyle(Paint.Style.STROKE);
+        redPaint.setStrokeCap(Paint.Cap.ROUND);
+        redPaint.setStrokeJoin(Paint.Join.ROUND);
+        redPaint.setStrokeWidth(5.5f);
+
+        float margin = 40f;
+        boolean heavyVisible = false;
+        Path path = new Path();
+
+        // Draw moderate/orange first, then heavy/red on top
+        for (int pass = 0; pass < 2; pass++) {
+            boolean redPass = (pass == 1);
+            Paint paint = redPass ? redPaint : orangePaint;
+            for (Band7NavigationSession.TrafficSegment seg : segments) {
+                if (seg.lats == null || seg.lons == null || seg.lats.length < 2) continue;
+                boolean isRed = seg.speedRatio < 0.40f;
+                if (isRed != redPass) continue;
+
+                path.reset();
+                boolean visible = false;
+                for (int i = 0; i < seg.lats.length; i++) {
+                    ProjectedPoint pt = projectPoint(
+                            seg.lats[i], seg.lons[i],
+                            centerLat, centerLon, bearingDeg, radiusMeters,
+                            mapCenterX, mapCenterY, w * 0.50f
+                    );
+                    if (pt.x >= -margin && pt.x <= w + margin && pt.y >= -margin && pt.y <= h + margin) {
+                        visible = true;
+                    }
+                    if (i == 0) path.moveTo(pt.x, pt.y);
+                    else path.lineTo(pt.x, pt.y);
+                }
+                if (visible) {
+                    canvas.drawPath(path, paint);
+                    if (redPass) heavyVisible = true;
+                }
+            }
+        }
+        return heavyVisible;
+    }
+
     private static void drawTopHud(Canvas canvas,
                                    int w,
                                    float hudBottom,
                                    @Nullable GoogleMapsNavigationParser.NavState navState,
                                    boolean drewRoads,
-                                   boolean hasValidGps) {
+                                   boolean hasValidGps,
+                                   boolean hasHeavyTraffic,
+                                   int trafficDelaySec) {
         boolean urgentTurn = navState != null && navState.active
                 && !Double.isNaN(navState.distanceMeters) && navState.distanceMeters <= 80.0;
         boolean showTurnGlyph = navState != null && navState.active
@@ -629,7 +777,13 @@ public final class HuaweiBand7OsmMapRenderer {
         canvas.drawRect(4f, 4f, w - 4f, hudBottom, bg);
 
         Paint border = new Paint();
-        border.setColor(urgentTurn ? 0xFFFF9100 : 0xFF00E676);
+        if (hasHeavyTraffic || trafficDelaySec >= 120) {
+            border.setColor(0xFFFF1744);
+        } else if (urgentTurn) {
+            border.setColor(0xFFFF9100);
+        } else {
+            border.setColor(0xFF00E676);
+        }
         border.setStyle(Paint.Style.STROKE);
         border.setStrokeWidth(2f);
         canvas.drawRect(4f, 4f, w - 4f, hudBottom, border);
@@ -644,6 +798,12 @@ public final class HuaweiBand7OsmMapRenderer {
                 subtitle = "ETA " + navState.eta;
             } else {
                 subtitle = drewRoads ? "OSM Live" : "Navigasi Aktif";
+            }
+            if (trafficDelaySec >= 60) {
+                int mins = Math.max(1, Math.round(trafficDelaySec / 60f));
+                subtitle = "[MACET +" + mins + "m] " + subtitle;
+            } else if (hasHeavyTraffic) {
+                subtitle = "[MACET] " + subtitle;
             }
         } else {
             headline = drewRoads ? "PETA OSM AKTIF" : "MODE KOMPAS";
@@ -661,7 +821,7 @@ public final class HuaweiBand7OsmMapRenderer {
         canvas.drawText(ellipsize(headline, titlePaint, textMaxWidth), 11f, 25f, titlePaint);
 
         Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        subPaint.setColor(0xFF80CBC4);
+        subPaint.setColor((hasHeavyTraffic || trafficDelaySec >= 60) ? 0xFFFF8A80 : 0xFF80CBC4);
         subPaint.setTextSize(11.5f);
         canvas.drawText(ellipsize(subtitle, subPaint, textMaxWidth), 11f, 44f, subPaint);
 

@@ -352,4 +352,47 @@ public class TestHuaweiBand7Maps {
         assertNull(HuaweiPhotoFaceManager.selectPreviousNonPhotoWatchface(
                 Collections.unmodifiableList(Arrays.asList(photoCurrent, refreshingInactive))));
     }
+
+    @Test
+    public void testTomTomShareParsingRouteJsonAndMvtDecoder() throws Exception {
+        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.ResolvedDestination geo =
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient
+                        .parseSharedInput("geo:-6.2088,106.8456?q=Monas+Jakarta");
+        assertTrue(geo.hasCoordinates);
+        assertEquals(-6.2088, geo.lat, 1e-4);
+        assertEquals(106.8456, geo.lon, 1e-4);
+        assertEquals("Monas Jakarta", geo.label);
+
+        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.ResolvedDestination gmaps =
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient
+                        .parseSharedInput("Bundaran HI\nhttps://www.google.com/maps/place/Bundaran+HI/@-6.1950,106.8230,17z/data=!3d-6.19496!4d106.82306");
+        assertTrue(gmaps.hasCoordinates);
+        assertEquals(-6.19496, gmaps.lat, 1e-4);
+        assertEquals(106.82306, gmaps.lon, 1e-4);
+        assertEquals("Bundaran HI", gmaps.label);
+
+        String routeJson = "{"
+                + "\"routes\":[{"
+                + "\"summary\":{\"lengthInMeters\":1250,\"travelTimeInSeconds\":360,\"trafficDelayInSeconds\":120,\"arrivalTime\":\"2026-12-30T09:00:00+07:00\"},"
+                + "\"legs\":[{\"points\":["
+                + "{\"latitude\":-6.2000,\"longitude\":106.8400},"
+                + "{\"latitude\":-6.1990,\"longitude\":106.8400},"
+                + "{\"latitude\":-6.1990,\"longitude\":106.8415}"
+                + "]}],"
+                + "\"guidance\":{\"instructions\":["
+                + "{\"routeOffsetInMeters\":0,\"point\":{\"latitude\":-6.2000,\"longitude\":106.8400},\"maneuver\":\"DEPART\",\"message\":\"Jalan terus\",\"street\":\"Jl. Sudirman\"},"
+                + "{\"routeOffsetInMeters\":120,\"point\":{\"latitude\":-6.1990,\"longitude\":106.8400},\"maneuver\":\"TURN_RIGHT\",\"message\":\"Belok kanan ke Jl. Merdeka\",\"street\":\"Jl. Merdeka\"}"
+                + "]},"
+                + "\"sections\":[{\"startPointIndex\":0,\"endPointIndex\":1,\"sectionType\":\"TRAFFIC\",\"simpleCategory\":\"JAM\",\"magnitudeOfDelay\":4,\"delayInSeconds\":120}]"
+                + "}]}";
+        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.TomTomRouteResult route =
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.parseRouteResponse(routeJson);
+        assertEquals(1250, route.lengthMeters);
+        assertEquals(120, route.trafficDelaySeconds);
+        assertEquals(3, route.polyline.size());
+        assertEquals(2, route.instructions.size());
+        assertEquals(NavigationInfoSpec.ACTION_TURN_RIGHT, route.instructions.get(1).navAction);
+        assertEquals(1, route.trafficSegments.size());
+        assertTrue(route.trafficSegments.get(0).speedRatio < 0.40f);
+    }
 }

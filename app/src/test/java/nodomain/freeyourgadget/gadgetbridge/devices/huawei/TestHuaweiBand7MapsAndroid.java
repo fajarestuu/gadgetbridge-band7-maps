@@ -257,4 +257,48 @@ public class TestHuaweiBand7MapsAndroid extends TestBase {
             assertEquals((byte) 0xF5, frame.binBytes[3]);
         }
     }
+
+    @Test
+    public void testTomTomTrafficOverlayAndDefaultNavigationSession() {
+        double centerLat = -6.2000;
+        double centerLon = 106.8400;
+
+        java.util.List<nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmRouteMatcher.LatLonPoint> routePts =
+                java.util.Arrays.asList(
+                        new nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmRouteMatcher.LatLonPoint(centerLat, centerLon),
+                        new nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmRouteMatcher.LatLonPoint(centerLat + 0.001, centerLon),
+                        new nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmRouteMatcher.LatLonPoint(centerLat + 0.001, centerLon + 0.001)
+                );
+        java.util.List<nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.TrafficSegment> traffic =
+                java.util.Arrays.asList(
+                        new nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.TrafficSegment(
+                                new double[]{centerLat, centerLat + 0.001},
+                                new double[]{centerLon, centerLon},
+                                0.25f, 120
+                        ),
+                        new nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.TrafficSegment(
+                                new double[]{centerLat + 0.001, centerLat + 0.001},
+                                new double[]{centerLon, centerLon + 0.001},
+                                0.55f, 30
+                        )
+                );
+        GoogleMapsNavigationParser.NavState nav = new GoogleMapsNavigationParser.NavState(
+                "110 m", 110.0, "Belok kanan ke Jl. Merdeka", "Jl. Merdeka",
+                "12.05", "", nodomain.freeyourgadget.gadgetbridge.model.NavigationInfoSpec.ACTION_TURN_RIGHT, true
+        );
+        HuaweiBand7TestMapRenderer.RenderedMap frame = HuaweiBand7OsmMapRenderer.renderFrame(
+                194, 368, HuaweiPhotoFaceCodec.Format.RGB565,
+                centerLat, centerLon, 0.0,
+                Collections.emptyList(), nav, true, true,
+                routePts, traffic, 120
+        );
+        assertEquals(194 * 368, frame.argbPixels.length);
+        assertTrue(frame.binBytes.length > 16);
+        assertTrue(frame.binBytes.length < 40_000);
+
+        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.setDefaultNavigationDeviceMac("14:51:20:9E:25:46");
+        assertEquals("14:51:20:9E:25:46",
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getDefaultNavigationDeviceMac());
+        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.setDefaultNavigationDeviceMac("");
+    }
 }

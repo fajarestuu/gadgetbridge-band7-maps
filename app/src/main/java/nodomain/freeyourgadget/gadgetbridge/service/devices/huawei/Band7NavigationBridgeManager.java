@@ -636,9 +636,23 @@ public class Band7NavigationBridgeManager implements LocationListener {
             lastUploadedLocation = uploadedLocSnapshot;
         }
 
+        final List<nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.OsmRouteMatcher.LatLonPoint> activeRoute =
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.isTomTomSessionActive()
+                        ? nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getActiveRoutePolyline()
+                        : null;
+        final List<nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.TrafficSegment> trafficSegs =
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getActiveTrafficSegments();
+        final int trafficDelaySec =
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getActiveTrafficDelaySec();
+
+        if (hasValidGps) {
+            maybeFetchTrafficOverlayAsync(lat, lon);
+        }
+
         support.huaweiPhotoFaceManager.startMapUpload(
                 (w, h, format, frameIndex) -> HuaweiBand7OsmMapRenderer.renderFrame(
-                        w, h, format, lat, lon, effectiveBearing, snapshotRoads, snapshotNav, hasValidGps, bearingReliable),
+                        w, h, format, lat, lon, effectiveBearing, snapshotRoads, snapshotNav,
+                        hasValidGps, bearingReliable, activeRoute, trafficSegs, trafficDelaySec),
                 silentToast,
                 (success, message) -> {
                     if (success) {
@@ -729,6 +743,31 @@ public class Band7NavigationBridgeManager implements LocationListener {
                 throw new RequestCreationException(e);
             }
         }
+    }
+
+    private long lastTrafficFetchMs = 0L;
+
+    private void maybeFetchTrafficOverlayAsync(double lat, double lon) {
+        if (nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.isTomTomSessionActive()) {
+            return; // TomTom active route session manages its own traffic + route overlay
+        }
+        String key = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession
+                .getTomTomApiKey(support.getContext(), support.getDeviceMac());
+        if (key.isEmpty()) return;
+
+        long now = SystemClock.elapsedRealtime();
+        if ((now - lastTrafficFetchMs) < 45_000L) return;
+        lastTrafficFetchMs = now;
+
+        testExecutor.execute(() -> {
+            List<nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.TrafficSegment> segs =
+                    nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient
+                            .fetchTrafficFlowAround(lat, lon, key);
+            if (!segs.isEmpty()) {
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession
+                        .updateTrafficOverlay(segs, -1);
+            }
+        });
     }
 
     private void showToast(String message, int severity) {

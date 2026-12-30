@@ -20,6 +20,10 @@
         android:title="@string/open_fw_installer_info_text_title" />
 
     <item
+        android:id="@+id/controlcenter_device_submenu_default_nav"
+        android:title="Jadikan Default Navigation Device" />
+
+    <item
         android:id="@+id/controlcenter_device_submenu_remove"
         android:title="@string/controlcenter_delete_device" />
 </menu>

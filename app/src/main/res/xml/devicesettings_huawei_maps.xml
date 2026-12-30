@@ -38,6 +38,12 @@
             android:summary="%s (melindungi memori flash Band 7)"
             android:title="Jeda Minimal Refresh Gambar Peta" />
 
+        <EditTextPreference
+            android:icon="@drawable/ic_map"
+            android:key="huawei_band7_maps_tomtom_api_key"
+            android:summary="Masukkan API key gratis TomTom (developer.tomtom.com) untuk warna merah macet &amp; navigasi TomTom"
+            android:title="TomTom API Key (Traffic &amp; Routing)" />
+
         <Preference
             android:icon="@drawable/ic_navigation"
             android:key="huawei_test_osm_map"

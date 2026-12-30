@@ -726,9 +726,14 @@ public class DeviceCommunicationService extends Service implements SharedPrefere
                 if(targetDevice != null){
                     targetedDevices.add(targetDevice);
                 }else{
+                    String defaultNavMac = ACTION_SETNAVIGATIONINFO.equals(action)
+                            ? nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getDefaultNavigationDeviceMac()
+                            : "";
                     for(GBDevice device : getGBDevices()){
                         if(isDeviceInitialized(device)){
-                            targetedDevices.add(device);
+                            if (defaultNavMac.isEmpty() || defaultNavMac.equalsIgnoreCase(device.getAddress())) {
+                                targetedDevices.add(device);
+                            }
                         } else if (isDeviceReconnecting(device) && action.equals(ACTION_NOTIFICATION) && GBApplication.getPrefs().getBoolean("notification_cache_while_disconnected", false)) {
                             if (!cachedNotifications.containsKey(device.getAddress())) {
                                 cachedNotifications.put(device.getAddress(), new ArrayList<>());

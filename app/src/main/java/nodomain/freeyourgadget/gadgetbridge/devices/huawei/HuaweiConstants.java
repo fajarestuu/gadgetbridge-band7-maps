@@ -105,6 +105,8 @@ public final class HuaweiConstants {
     public static final String PREF_BAND7_MAPS_NOTIF_ENABLED = "huawei_band7_maps_notif_enabled";
     public static final String PREF_BAND7_MAPS_AUTO_RESTORE = "huawei_band7_maps_auto_restore";
     public static final String PREF_BAND7_MAPS_REFRESH_INTERVAL = "huawei_band7_maps_refresh_interval";
+    public static final String PREF_BAND7_MAPS_TOMTOM_API_KEY = "huawei_band7_maps_tomtom_api_key";
+    public static final String PREF_DEFAULT_NAVIGATION_DEVICE_MAC = "default_navigation_device_mac";
 
     public static final String PKG_NAME = "com.huawei.devicegroupmanage";
 }
