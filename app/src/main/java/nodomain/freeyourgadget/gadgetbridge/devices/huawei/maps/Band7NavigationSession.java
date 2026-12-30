@@ -49,6 +49,11 @@ public final class Band7NavigationSession {
     private static volatile List<OsmRouteMatcher.LatLonPoint> activeRoutePolyline = Collections.emptyList();
     private static volatile List<TrafficSegment> activeTrafficSegments = Collections.emptyList();
     private static volatile int activeTrafficDelaySec = 0;
+    private static volatile boolean userLocationAvailable = false;
+    private static volatile double lastUserLat = 0.0;
+    private static volatile double lastUserLon = 0.0;
+    private static volatile float lastUserBearing = 0f;
+    private static volatile boolean userBearingAvailable = false;
 
     private Band7NavigationSession() {}
 
@@ -118,11 +123,21 @@ public final class Band7NavigationSession {
         }
     }
 
+    public static void setLastUserLocation(double lat, double lon, float bearing, boolean hasBearing) {
+        lastUserLat = lat;
+        lastUserLon = lon;
+        lastUserBearing = bearing;
+        userBearingAvailable = hasBearing;
+        userLocationAvailable = true;
+    }
+
     public static void clearTomTomSession() {
         tomTomSessionActive = false;
         activeRoutePolyline = Collections.emptyList();
         activeTrafficSegments = Collections.emptyList();
         activeTrafficDelaySec = 0;
+        userLocationAvailable = false;
+        userBearingAvailable = false;
     }
 
     public static boolean isTomTomSessionActive() {
@@ -139,5 +154,25 @@ public final class Band7NavigationSession {
 
     public static int getActiveTrafficDelaySec() {
         return activeTrafficDelaySec;
+    }
+
+    public static boolean hasUserLocation() {
+        return userLocationAvailable;
+    }
+
+    public static double getLastUserLat() {
+        return lastUserLat;
+    }
+
+    public static double getLastUserLon() {
+        return lastUserLon;
+    }
+
+    public static float getLastUserBearing() {
+        return lastUserBearing;
+    }
+
+    public static boolean hasUserBearing() {
+        return userBearingAvailable;
     }
 }

@@ -652,12 +652,12 @@ public final class HuaweiBand7OsmMapRenderer {
         canvas.drawPath(in, fill);
     }
 
-    private static OsmRouteMatcher.MatchedRoute sliceRouteAhead(double centerLat,
-                                                              double centerLon,
-                                                              double bearingDeg,
-                                                              double radiusMeters,
-                                                              List<OsmRouteMatcher.LatLonPoint> polyline,
-                                                              boolean isFinish) {
+    public static OsmRouteMatcher.MatchedRoute sliceRouteAhead(double centerLat,
+                                                      double centerLon,
+                                                      double bearingDeg,
+                                                      double radiusMeters,
+                                                      List<OsmRouteMatcher.LatLonPoint> polyline,
+                                                      boolean isFinish) {
         int nearestIdx = 0;
         double bestDist = Double.MAX_VALUE;
         for (int i = 0; i < polyline.size(); i++) {
@@ -677,15 +677,36 @@ public final class HuaweiBand7OsmMapRenderer {
             OsmRouteMatcher.LatLonPoint p = polyline.get(i);
             double seg = haversineMeters(prev.lat, prev.lon, p.lat, p.lon);
             if (seg >= 1.5 || i == polyline.size() - 1) {
-                ahead.add(p);
-                accum += seg;
-                prev = p;
+                if (seg >= 0.5 || ahead.size() == 1) {
+                    ahead.add(p);
+                    accum += seg;
+                    prev = p;
+                }
                 if (accum >= maxSpan) break;
             }
         }
         if (ahead.size() < 2 && nearestIdx + 1 < polyline.size()) {
             ahead.add(polyline.get(nearestIdx + 1));
         }
+
+        double routeBearing = bearingDeg;
+        if (ahead.size() >= 2) {
+            OsmRouteMatcher.LatLonPoint origin = ahead.get(0);
+            OsmRouteMatcher.LatLonPoint target = ahead.get(1);
+            double distFromOrigin = 0.0;
+            for (int i = 1; i < ahead.size(); i++) {
+                distFromOrigin += haversineMeters(ahead.get(i - 1).lat, ahead.get(i - 1).lon,
+                        ahead.get(i).lat, ahead.get(i).lon);
+                target = ahead.get(i);
+                if (distFromOrigin >= 20.0) {
+                    break;
+                }
+            }
+            if (haversineMeters(origin.lat, origin.lon, target.lat, target.lon) >= 0.5) {
+                routeBearing = computeBearingDeg(origin.lat, origin.lon, target.lat, target.lon);
+            }
+        }
+
         boolean reachedEnd = isFinish && (polyline.size() - 1 - nearestIdx) <= 6;
         return new OsmRouteMatcher.MatchedRoute(
                 ahead.size() >= 2,
@@ -693,9 +714,20 @@ public final class HuaweiBand7OsmMapRenderer {
                 reachedEnd,
                 centerLat,
                 centerLon,
-                bearingDeg,
+                routeBearing,
                 ahead
         );
+    }
+
+    private static double computeBearingDeg(double lat1, double lon1, double lat2, double lon2) {
+        double phi1 = Math.toRadians(lat1);
+        double phi2 = Math.toRadians(lat2);
+        double dLambda = Math.toRadians(lon2 - lon1);
+        double y = Math.sin(dLambda) * Math.cos(phi2);
+        double x = Math.cos(phi1) * Math.sin(phi2)
+                - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
+        double deg = Math.toDegrees(Math.atan2(y, x));
+        return (deg + 360.0) % 360.0;
     }
 
     private static boolean drawTrafficOverlay(Canvas canvas,

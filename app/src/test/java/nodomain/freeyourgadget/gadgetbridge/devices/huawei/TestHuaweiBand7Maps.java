@@ -395,4 +395,36 @@ public class TestHuaweiBand7Maps {
         assertEquals(1, route.trafficSegments.size());
         assertTrue(route.trafficSegments.get(0).speedRatio < 0.40f);
     }
+
+    @Test
+    public void testTomTomSessionUserLocationAndSliceRouteAheadBearing() {
+        double lat = -6.2000;
+        double lon = 106.8400;
+        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.clearTomTomSession();
+        assertFalse(nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserLocation());
+
+        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.setLastUserLocation(lat, lon, 88.5f, true);
+        assertTrue(nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserLocation());
+        assertEquals(lat, nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLat(), 1e-6);
+        assertEquals(lon, nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLon(), 1e-6);
+        assertTrue(nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserBearing());
+        assertEquals(88.5f, nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserBearing(), 0.01f);
+
+        nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.clearTomTomSession();
+        assertFalse(nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserLocation());
+        assertFalse(nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserBearing());
+
+        // Eastbound route starting at user location; stationary bearing (0.0) should orient East (~90 deg)
+        List<OsmRouteMatcher.LatLonPoint> eastRoute = Arrays.asList(
+                new OsmRouteMatcher.LatLonPoint(lat, lon),
+                new OsmRouteMatcher.LatLonPoint(lat, lon + dLon(60, lat)),
+                new OsmRouteMatcher.LatLonPoint(lat, lon + dLon(180, lat))
+        );
+        OsmRouteMatcher.MatchedRoute sliced = HuaweiBand7OsmMapRenderer.sliceRouteAhead(
+                lat, lon, 0.0, 220.0, eastRoute, false
+        );
+        assertTrue("TomTom route slice must produce at least 2 points", sliced.snappedToRoad);
+        assertTrue(sliced.pathPoints.size() >= 2);
+        assertEquals(90.0, sliced.effectiveBearingDeg, 5.0);
+    }
 }

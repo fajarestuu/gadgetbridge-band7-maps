@@ -95,8 +95,10 @@ public class Band7NavigationBridgeManager implements LocationListener {
 
     private boolean hasUploadedMapFrame = false;
     private boolean lastUploadHadOsmRoads = false;
+    private boolean lastUploadUsedTomTomRoute = false;
     private boolean mapUploadedInSession = false;
     private boolean pendingUrgentTurnRefresh = false;
+    private boolean pendingRestoreWatchface = false;
     private long lastMapUploadMs = 0L;
     private long lastLiveErrorToastMs = 0L;
     private Location lastUploadedLocation = null;
@@ -230,6 +232,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
 
         boolean renderOn = isRenderMapsEnabled();
         boolean notifOn = isNotifEnabled();
+        pendingRestoreWatchface = false;
         activeNavState = next;
 
         if (!renderOn && !notifOn) {
@@ -324,17 +327,24 @@ public class Band7NavigationBridgeManager implements LocationListener {
         stopLocationTracking();
         clearActiveTbtNotification();
 
-        boolean shouldRestore = mapUploadedInSession && isAutoRestoreEnabled();
+        boolean uploadInProgress = support.huaweiPhotoFaceManager.isBusy();
+        boolean shouldRestore = (mapUploadedInSession || uploadInProgress) && isAutoRestoreEnabled();
         resetMapSessionCounters();
         if (shouldRestore && support.getDevice() != null && support.getDevice().isConnected()) {
-            LOG.info("Band7Navigation: navigation ended; auto-restoring previous watchface");
-            support.huaweiPhotoFaceManager.restoreOriginalPhotos(true, null);
+            if (uploadInProgress) {
+                pendingRestoreWatchface = true;
+                LOG.info("Band7Navigation: navigation ended while upload busy; queuing watchface restore");
+            } else {
+                LOG.info("Band7Navigation: navigation ended; auto-restoring previous watchface");
+                support.huaweiPhotoFaceManager.restoreOriginalPhotos(true, null);
+            }
         }
     }
 
     public synchronized void dispose() {
         stopLocationTracking();
         activeNavState = GoogleMapsNavigationParser.NavState.cleared();
+        pendingRestoreWatchface = false;
         resetMapSessionCounters();
         lastTbtDedupKey = "";
         lastTbtManeuverSig = "";
@@ -344,6 +354,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
     private void resetMapSessionCounters() {
         hasUploadedMapFrame = false;
         lastUploadHadOsmRoads = false;
+        lastUploadUsedTomTomRoute = false;
         mapUploadedInSession = false;
         pendingUrgentTurnRefresh = false;
         lastMapUploadMs = 0L;
@@ -528,6 +539,11 @@ public class Band7NavigationBridgeManager implements LocationListener {
             outBearingReliable[0] = true;
             return lastBearingDeg;
         }
+        if (nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.isTomTomSessionActive()
+                && nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserBearing()) {
+            outBearingReliable[0] = true;
+            return nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserBearing();
+        }
         if (navState != null && navState.active) {
             double compassHint = GoogleMapsNavigationParser.inferCompassBearingDeg(
                     navState.distanceText + " " + navState.instruction);
@@ -542,9 +558,14 @@ public class Band7NavigationBridgeManager implements LocationListener {
     }
 
     private void evaluateMapRefreshTrigger(boolean osmRoadsJustArrived) {
-        boolean hasGps = lastLocation != null;
-        double lat = hasGps ? lastLocation.getLatitude() : 0.0;
-        double lon = hasGps ? lastLocation.getLongitude() : 0.0;
+        boolean hasSessionLoc = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserLocation();
+        boolean hasGps = lastLocation != null || hasSessionLoc;
+        double lat = lastLocation != null
+                ? lastLocation.getLatitude()
+                : (hasSessionLoc ? nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLat() : 0.0);
+        double lon = lastLocation != null
+                ? lastLocation.getLongitude()
+                : (hasSessionLoc ? nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLon() : 0.0);
 
         List<OsmOverpassClient.OsmPolyline> roads = hasGps
                 ? getOsmClient().getCachedRoadsAround(lat, lon, cellKey -> mainHandler.post(() -> {
@@ -587,6 +608,10 @@ public class Band7NavigationBridgeManager implements LocationListener {
             pendingUrgentTurnRefresh = true;
         }
 
+        boolean hasTomTomRouteNow = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.isTomTomSessionActive()
+                && !nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getActiveRoutePolyline().isEmpty();
+        boolean tomTomRouteJustActivated = hasTomTomRouteNow && !lastUploadUsedTomTomRoute;
+
         long now = SystemClock.elapsedRealtime();
         boolean shouldUpload = shouldTriggerMapUpload(
                 isRenderMapsEnabled(),
@@ -601,7 +626,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
                 inTurnFreezeZone,
                 postTurnRecovery,
                 osmRoadsJustArrived && !lastUploadHadOsmRoads && hasRoadsNow
-        );
+        ) || (isRenderMapsEnabled() && !busy && tomTomRouteJustActivated);
 
         if (shouldUpload) {
             pendingUrgentTurnRefresh = false;
@@ -649,6 +674,8 @@ public class Band7NavigationBridgeManager implements LocationListener {
             maybeFetchTrafficOverlayAsync(lat, lon);
         }
 
+        final boolean usedTomTomRoute = activeRoute != null && !activeRoute.isEmpty();
+
         support.huaweiPhotoFaceManager.startMapUpload(
                 (w, h, format, frameIndex) -> HuaweiBand7OsmMapRenderer.renderFrame(
                         w, h, format, lat, lon, effectiveBearing, snapshotRoads, snapshotNav,
@@ -658,8 +685,23 @@ public class Band7NavigationBridgeManager implements LocationListener {
                     if (success) {
                         hasUploadedMapFrame = true;
                         lastUploadHadOsmRoads = hasRoads;
+                        lastUploadUsedTomTomRoute = usedTomTomRoute;
                         mapUploadedInSession = true;
                         lastMapUploadMs = SystemClock.elapsedRealtime();
+                    }
+                    if (pendingRestoreWatchface) {
+                        pendingRestoreWatchface = false;
+                        mainHandler.post(() -> {
+                            if (!activeNavState.active && isAutoRestoreEnabled()
+                                    && support.getDevice() != null && support.getDevice().isConnected()
+                                    && !support.huaweiPhotoFaceManager.isBusy()) {
+                                LOG.info("Band7Navigation: executing queued watchface restore after upload finished");
+                                support.huaweiPhotoFaceManager.restoreOriginalPhotos(true, null);
+                            }
+                        });
+                        return;
+                    }
+                    if (success) {
                         if (pendingUrgentTurnRefresh) {
                             pendingUrgentTurnRefresh = false;
                             mainHandler.post(() -> {

@@ -94,6 +94,7 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
     private Location currentLocation;
 
     private boolean navigating = false;
+    private boolean arrivedNotified = false;
     private long lastRerouteMs = 0L;
     private long lastNavEmitMs = 0L;
     private String rawIntentPayload = "";
@@ -337,11 +338,19 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
             return;
         }
         navigating = true;
+        arrivedNotified = false;
         startBtn.setText("Selesai");
         startBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFD32F2F));
         tbtBanner.setVisibility(View.VISIBLE);
         mapView.recenterOnUser();
 
+        if (currentLocation != null) {
+            Band7NavigationSession.setLastUserLocation(
+                    currentLocation.getLatitude(),
+                    currentLocation.getLongitude(),
+                    currentLocation.getBearing(),
+                    currentLocation.hasBearing());
+        }
         Band7NavigationSession.setTomTomRouteAndTraffic(
                 true, activeRoute.polyline, activeRoute.trafficSegments, activeRoute.trafficDelaySeconds);
 
@@ -352,6 +361,7 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
 
     private void stopTomTomNavigation() {
         navigating = false;
+        arrivedNotified = false;
         startBtn.setText("Mulai");
         startBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF1A73E8));
         tbtBanner.setVisibility(View.GONE);
@@ -370,14 +380,22 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
             double toDest = HuaweiBand7OsmMapRenderer.haversineMeters(
                     loc.getLatitude(), loc.getLongitude(), destination.lat, destination.lon);
             if (toDest <= 30.0) {
-                NavigationInfoSpec finishSpec = new NavigationInfoSpec();
-                finishSpec.nextAction = NavigationInfoSpec.ACTION_FINISH;
-                finishSpec.distanceToTurn = "0 m";
-                finishSpec.instruction = "Anda telah tiba di " + destination.label;
-                finishSpec.ETA = new SimpleDateFormat("HH.mm", Locale.US).format(new Date());
-                tbtDistanceView.setText("Tiba");
-                tbtInstructionView.setText(finishSpec.instruction);
-                GBApplication.deviceService().onSetNavigationInfo(finishSpec);
+                if (!arrivedNotified) {
+                    arrivedNotified = true;
+                    NavigationInfoSpec finishSpec = new NavigationInfoSpec();
+                    finishSpec.nextAction = NavigationInfoSpec.ACTION_FINISH;
+                    finishSpec.distanceToTurn = "0 m";
+                    finishSpec.instruction = "Anda telah tiba di " + destination.label;
+                    finishSpec.ETA = new SimpleDateFormat("HH.mm", Locale.US).format(new Date());
+                    tbtDistanceView.setText("Tiba");
+                    tbtInstructionView.setText(finishSpec.instruction);
+                    GBApplication.deviceService().onSetNavigationInfo(finishSpec);
+                    mainHandler.postDelayed(() -> {
+                        if (navigating && !isFinishing() && !isDestroyed()) {
+                            stopTomTomNavigation();
+                        }
+                    }, 5000L);
+                }
                 return;
             }
         }
@@ -490,6 +508,13 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
     @Override
     public void onLocationChanged(@NonNull Location location) {
         currentLocation = location;
+        if (navigating) {
+            Band7NavigationSession.setLastUserLocation(
+                    location.getLatitude(),
+                    location.getLongitude(),
+                    location.getBearing(),
+                    location.hasBearing());
+        }
         mapView.setUserLocation(location.getLatitude(), location.getLongitude());
         loadOsmRoadsForMap(location.getLatitude(), location.getLongitude());
         if (activeRoute == null && destination != null && destination.hasCoordinates) {
@@ -510,6 +535,10 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
 
     @Override
     protected void onDestroy() {
+        if (navigating && isFinishing()) {
+            stopTomTomNavigation();
+        }
+        mainHandler.removeCallbacksAndMessages(null);
         LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         if (lm != null) {
             try {
