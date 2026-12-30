@@ -330,6 +330,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
         boolean uploadInProgress = support.huaweiPhotoFaceManager.isBusy();
         boolean shouldRestore = (mapUploadedInSession || uploadInProgress) && isAutoRestoreEnabled();
         resetMapSessionCounters();
+        support.huaweiPhotoFaceManager.resetMapSession();
         if (shouldRestore && support.getDevice() != null && support.getDevice().isConnected()) {
             if (uploadInProgress) {
                 pendingRestoreWatchface = true;

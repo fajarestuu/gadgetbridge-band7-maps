@@ -58,7 +58,7 @@ public class HuaweiPhotoFaceManager {
     private static final String FALLBACK_BAND7_PHOTO_FACE = "103029751_2.1.9012";
     private static final long UPLOAD_TIMEOUT_MS = 35_000L;
     private static final long CONFIRM_FALLBACK_MS = 3_500L;
-    private static final int WATCHFACE_LIST_TIMEOUT_MS = 4_000;
+    private static final int WATCHFACE_LIST_TIMEOUT_MS = 6_000;
     private static final int PHOTO_INFO_TIMEOUT_MS = 6_000;
     private static final int PHOTO_SAVE_TIMEOUT_MS = 6_000;
     private static final int ACTIVATE_WATCHFACE_TIMEOUT_MS = 5_000;
@@ -212,6 +212,10 @@ public class HuaweiPhotoFaceManager {
         }
         LOG.info("PhotoFace upload #{} start (sessionActive={})", frameCounter, mapSessionActive);
         ensurePhotoFaceAndQueryInfo(!mapSessionActive);
+    }
+
+    public synchronized void resetMapSession() {
+        mapSessionActive = false;
     }
 
     public synchronized void restoreOriginalPhotos() {
@@ -903,6 +907,9 @@ public class HuaweiPhotoFaceManager {
         if (support.huaweiUploadManager != null) {
             support.huaweiUploadManager.setFileUploadInfo(null);
             support.huaweiUploadManager.unsetDeviceBusy();
+        }
+        if (mode == Mode.RESTORE_ORIGINALS) {
+            mapSessionActive = false;
         }
         mode = Mode.IDLE;
         stage = Stage.IDLE;
