@@ -54,6 +54,7 @@ public final class Band7NavigationSession {
     private static volatile double lastUserLon = 0.0;
     private static volatile float lastUserBearing = 0f;
     private static volatile boolean userBearingAvailable = false;
+    private static volatile long lastUserLocationTimeMs = 0L;
 
     private Band7NavigationSession() {}
 
@@ -148,6 +149,7 @@ public final class Band7NavigationSession {
         lastUserLon = lon;
         lastUserBearing = bearing;
         userBearingAvailable = hasBearing;
+        lastUserLocationTimeMs = System.currentTimeMillis();
         userLocationAvailable = true;
     }
 
@@ -158,6 +160,7 @@ public final class Band7NavigationSession {
         activeTrafficDelaySec = 0;
         userLocationAvailable = false;
         userBearingAvailable = false;
+        lastUserLocationTimeMs = 0L;
     }
 
     public static boolean isTomTomSessionActive() {
@@ -194,5 +197,9 @@ public final class Band7NavigationSession {
 
     public static boolean hasUserBearing() {
         return userBearingAvailable;
+    }
+
+    public static long getLastUserLocationTimeMs() {
+        return lastUserLocationTimeMs;
     }
 }

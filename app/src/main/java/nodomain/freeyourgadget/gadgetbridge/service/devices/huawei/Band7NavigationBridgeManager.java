@@ -102,6 +102,10 @@ public class Band7NavigationBridgeManager implements LocationListener {
     private long lastMapUploadMs = 0L;
     private long lastLiveErrorToastMs = 0L;
     private Location lastUploadedLocation = null;
+    private boolean hasUploadedCoords = false;
+    private double lastUploadedLat = 0.0;
+    private double lastUploadedLon = 0.0;
+    private long lastLocalLocationTimeMs = 0L;
     private double lastUploadedBearingDeg = 0.0;
     private String lastUploadedManeuverSig = "";
     private String lastUploadedPreloadedTurnSig = "";
@@ -372,6 +376,11 @@ public class Band7NavigationBridgeManager implements LocationListener {
         hasGpsBearing = false;
         lastBearingDeg = 0.0;
         lastUploadedLocation = null;
+        hasUploadedCoords = false;
+        lastUploadedLat = 0.0;
+        lastUploadedLon = 0.0;
+        lastLocalLocationTimeMs = 0L;
+        lastUploadedBearingDeg = 0.0;
         lastUploadedManeuverSig = "";
         lastUploadedPreloadedTurnSig = "";
     }
@@ -546,14 +555,17 @@ public class Band7NavigationBridgeManager implements LocationListener {
                                               @Nullable List<OsmOverpassClient.OsmPolyline> roads,
                                               @Nullable GoogleMapsNavigationParser.NavState navState,
                                               boolean[] outBearingReliable) {
+        boolean useSessionBearing = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.isTomTomSessionActive()
+                && nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserBearing()
+                && (!hasGpsBearing
+                || nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLocationTimeMs() >= lastLocalLocationTimeMs);
+        if (useSessionBearing) {
+            outBearingReliable[0] = true;
+            return nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserBearing();
+        }
         if (hasGpsBearing) {
             outBearingReliable[0] = true;
             return lastBearingDeg;
-        }
-        if (nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.isTomTomSessionActive()
-                && nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserBearing()) {
-            outBearingReliable[0] = true;
-            return nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserBearing();
         }
         if (navState != null && navState.active) {
             double compassHint = GoogleMapsNavigationParser.inferCompassBearingDeg(
@@ -569,14 +581,18 @@ public class Band7NavigationBridgeManager implements LocationListener {
     }
 
     private void evaluateMapRefreshTrigger(boolean osmRoadsJustArrived) {
-        boolean hasSessionLoc = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserLocation();
-        boolean hasGps = lastLocation != null || hasSessionLoc;
-        double lat = lastLocation != null
-                ? lastLocation.getLatitude()
-                : (hasSessionLoc ? nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLat() : 0.0);
-        double lon = lastLocation != null
-                ? lastLocation.getLongitude()
-                : (hasSessionLoc ? nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLon() : 0.0);
+        boolean hasSessionLoc = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.isTomTomSessionActive()
+                && nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.hasUserLocation();
+        boolean preferSessionLoc = hasSessionLoc
+                && (lastLocation == null
+                || nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLocationTimeMs() >= lastLocalLocationTimeMs);
+        boolean hasGps = preferSessionLoc || lastLocation != null;
+        double lat = preferSessionLoc
+                ? nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLat()
+                : (lastLocation != null ? lastLocation.getLatitude() : 0.0);
+        double lon = preferSessionLoc
+                ? nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.Band7NavigationSession.getLastUserLon()
+                : (lastLocation != null ? lastLocation.getLongitude() : 0.0);
 
         List<OsmOverpassClient.OsmPolyline> roads = hasGps
                 ? getOsmClient().getCachedRoadsAround(lat, lon, cellKey -> mainHandler.post(() -> {
@@ -591,10 +607,12 @@ public class Band7NavigationBridgeManager implements LocationListener {
                 ? resolveEffectiveBearingDeg(lat, lon, roads, activeNavState, reliable)
                 : lastBearingDeg;
 
-        double distMoved = (hasGps && lastUploadedLocation != null)
+        double distMoved = (hasGps && hasUploadedCoords)
+                ? HuaweiBand7OsmMapRenderer.haversineMeters(lastUploadedLat, lastUploadedLon, lat, lon)
+                : ((hasGps && lastUploadedLocation != null)
                 ? HuaweiBand7OsmMapRenderer.haversineMeters(
                         lastUploadedLocation.getLatitude(), lastUploadedLocation.getLongitude(), lat, lon)
-                : 0.0;
+                : 0.0);
         double bearingDelta = hasUploadedMapFrame
                 ? HuaweiBand7OsmMapRenderer.bearingDeltaDeg(lastUploadedBearingDeg, bearing)
                 : 0.0;
@@ -667,6 +685,11 @@ public class Band7NavigationBridgeManager implements LocationListener {
                 && !Double.isNaN(snapshotNav.distanceMeters)
                 && snapshotNav.distanceMeters <= PRELOAD_TURN_METERS) {
             lastUploadedPreloadedTurnSig = snapSig;
+        }
+        if (hasValidGps) {
+            hasUploadedCoords = true;
+            lastUploadedLat = lat;
+            lastUploadedLon = lon;
         }
         if (uploadedLocSnapshot != null) {
             lastUploadedLocation = uploadedLocSnapshot;
@@ -757,6 +780,7 @@ public class Band7NavigationBridgeManager implements LocationListener {
             }
         }
         lastLocation = location;
+        lastLocalLocationTimeMs = System.currentTimeMillis();
 
         if (activeNavState.active && isRenderMapsEnabled()) {
             evaluateMapRefreshTrigger(false);
