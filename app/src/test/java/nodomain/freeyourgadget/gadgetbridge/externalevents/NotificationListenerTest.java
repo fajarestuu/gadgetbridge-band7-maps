@@ -108,4 +108,21 @@ public class NotificationListenerTest extends TestBase {
         filter.setNotificationFilterMode(NotificationFilterActivity.NOTIFICATION_FILTER_MODE_NONE);
         assertTrue(mNotificationListener.shouldContinueAfterFilter(body, wordList, filter));
     }
+
+    @Test
+    public void dissectNotificationTo_nullExtraPicture_doesNotThrow() {
+        android.os.Bundle extras = new android.os.Bundle();
+        extras.putParcelable(androidx.core.app.NotificationCompat.EXTRA_PICTURE, null);
+        android.app.Notification notif = new android.app.Notification.Builder(app)
+                .setContentTitle("Test Title")
+                .setContentText("Test Body")
+                .setExtras(extras)
+                .build();
+        nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec spec =
+                new nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec();
+        mNotificationListener.dissectNotificationTo(notif, spec, true);
+        org.junit.Assert.assertEquals("Test Title", spec.title);
+        org.junit.Assert.assertEquals("Test Body", spec.body);
+        org.junit.Assert.assertNull(spec.picturePath);
+    }
 }

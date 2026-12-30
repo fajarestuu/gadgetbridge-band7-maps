@@ -669,7 +669,7 @@ public class NotificationListener extends NotificationListenerService {
         return orig.replaceAll("[\\p{C}&&\\S]", "");
     }
 
-    private void dissectNotificationTo(Notification notification, NotificationSpec notificationSpec,
+    void dissectNotificationTo(Notification notification, NotificationSpec notificationSpec,
                                        boolean preferBigText) {
 
         Bundle extras = NotificationCompat.getExtras(notification);
@@ -717,16 +717,23 @@ public class NotificationListener extends NotificationListenerService {
         }
 
         if (extras.containsKey(NotificationCompat.EXTRA_PICTURE)) {
-            final Bitmap bmp = (Bitmap) extras.get(NotificationCompat.EXTRA_PICTURE);
-            File pictureFile = new File(this.notificationPictureCacheDirectory, String.valueOf(notificationSpec.getId()));
+            final Object pictureExtra = extras.get(NotificationCompat.EXTRA_PICTURE);
+            if (pictureExtra instanceof Bitmap) {
+                final Bitmap bmp = (Bitmap) pictureExtra;
+                if (!bmp.isRecycled() && this.notificationPictureCacheDirectory != null) {
+                    File pictureFile = new File(this.notificationPictureCacheDirectory, String.valueOf(notificationSpec.getId()));
 
-            try (FileOutputStream fos = new FileOutputStream(pictureFile)) {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
-                notificationSpec.picturePath = pictureFile.getAbsolutePath();
-            } catch (IOException e) {
-                LOG.error("Failed to save picture to notification cache: {}", e.getMessage());
-            } finally {
-                bmp.recycle();
+                    try (FileOutputStream fos = new FileOutputStream(pictureFile)) {
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                        notificationSpec.picturePath = pictureFile.getAbsolutePath();
+                    } catch (IOException e) {
+                        LOG.error("Failed to save picture to notification cache: {}", e.getMessage());
+                    } finally {
+                        if (!bmp.isRecycled()) {
+                            bmp.recycle();
+                        }
+                    }
+                }
             }
         }
 
