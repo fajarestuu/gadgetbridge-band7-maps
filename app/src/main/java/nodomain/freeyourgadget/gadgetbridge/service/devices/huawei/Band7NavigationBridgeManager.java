@@ -336,9 +336,19 @@ public class Band7NavigationBridgeManager implements LocationListener {
                 LOG.info("Band7Navigation: navigation ended while upload busy; queuing watchface restore");
             } else {
                 LOG.info("Band7Navigation: navigation ended; auto-restoring previous watchface");
-                support.huaweiPhotoFaceManager.restoreOriginalPhotos(true, null);
+                triggerRestoreWithRetry(1);
             }
         }
+    }
+
+    private void triggerRestoreWithRetry(int remainingRetries) {
+        if (activeNavState.active || !isAutoRestoreEnabled()) return;
+        if (support.getDevice() == null || !support.getDevice().isConnected()) return;
+        support.huaweiPhotoFaceManager.restoreOriginalPhotos(true, (success, msg) -> {
+            if (!success && "busy".equals(msg) && remainingRetries > 0) {
+                mainHandler.postDelayed(() -> triggerRestoreWithRetry(remainingRetries - 1), 1500L);
+            }
+        });
     }
 
     public synchronized void dispose() {
@@ -693,10 +703,9 @@ public class Band7NavigationBridgeManager implements LocationListener {
                         pendingRestoreWatchface = false;
                         mainHandler.post(() -> {
                             if (!activeNavState.active && isAutoRestoreEnabled()
-                                    && support.getDevice() != null && support.getDevice().isConnected()
-                                    && !support.huaweiPhotoFaceManager.isBusy()) {
+                                    && support.getDevice() != null && support.getDevice().isConnected()) {
                                 LOG.info("Band7Navigation: executing queued watchface restore after upload finished");
-                                support.huaweiPhotoFaceManager.restoreOriginalPhotos(true, null);
+                                triggerRestoreWithRetry(1);
                             }
                         });
                         return;

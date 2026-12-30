@@ -450,18 +450,25 @@ public class HuaweiPhotoFaceManager {
 
     private String resolveRestoreWatchfaceTarget() {
         String prev = getSavedPreviousWatchface();
-        if (prev == null) {
-            return targetPhotoFaceFullName;
-        }
         List<Watchface.InstalledWatchfaceInfo> list = support.getHuaweiWatchfaceManager().getInstalledWatchfaceInfoList();
+        if (prev != null && !prev.equals(targetPhotoFaceFullName)) {
+            if (list != null) {
+                for (Watchface.InstalledWatchfaceInfo item : list) {
+                    if ((item.fileName + "_" + item.version).equals(prev)) {
+                        return prev;
+                    }
+                }
+            }
+            return prev;
+        }
         if (list != null) {
             for (Watchface.InstalledWatchfaceInfo item : list) {
-                if ((item.fileName + "_" + item.version).equals(prev)) {
-                    return prev;
+                if (!item.isPhoto()) {
+                    return item.fileName + "_" + item.version;
                 }
             }
         }
-        return prev;
+        return targetPhotoFaceFullName;
     }
 
     private synchronized void sendPhotoInfoQuery() {

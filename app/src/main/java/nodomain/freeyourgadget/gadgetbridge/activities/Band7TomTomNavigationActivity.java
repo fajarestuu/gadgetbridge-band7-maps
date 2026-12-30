@@ -535,7 +535,7 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
 
     @Override
     protected void onDestroy() {
-        if (navigating && isFinishing()) {
+        if (navigating && !isChangingConfigurations()) {
             stopTomTomNavigation();
         }
         mainHandler.removeCallbacksAndMessages(null);
