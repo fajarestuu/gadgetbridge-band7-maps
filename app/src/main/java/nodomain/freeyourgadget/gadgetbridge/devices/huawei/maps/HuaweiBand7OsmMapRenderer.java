@@ -211,6 +211,14 @@ public final class HuaweiBand7OsmMapRenderer {
         }
 
         if (navState != null && navState.active) {
+            if (hasValidGps && activeRoutePolyline != null && activeRoutePolyline.size() >= 2) {
+                drawFullTomTomRouteOverlay(
+                        canvas, w, hudBottom, safeTop,
+                        mapCenterX, mapCenterY,
+                        centerLat, centerLon, effectiveBearing, radiusMeters,
+                        activeRoutePolyline
+                );
+            }
             if (matchedRoute.snappedToRoad && matchedRoute.pathPoints.size() >= 2) {
                 drawMatchedRouteOverlay(
                         canvas, w, hudBottom, safeTop,
@@ -585,6 +593,16 @@ public final class HuaweiBand7OsmMapRenderer {
     }
 
     private static void drawTriangleArrowhead(Canvas canvas, float tipX, float tipY, float angleRad, float size) {
+        drawTriangleArrowhead(canvas, tipX, tipY, angleRad, size, 0xFF004D25, 0xFF00E676);
+    }
+
+    private static void drawTriangleArrowhead(Canvas canvas,
+                                              float tipX,
+                                              float tipY,
+                                              float angleRad,
+                                              float size,
+                                              int rimColor,
+                                              int fillColor) {
         float cos = (float) Math.cos(angleRad);
         float sin = (float) Math.sin(angleRad);
         float px = -sin;
@@ -597,16 +615,78 @@ public final class HuaweiBand7OsmMapRenderer {
         arrow.close();
 
         Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        rim.setColor(0xFF004D25);
+        rim.setColor(rimColor);
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(1.5f);
         rim.setStrokeJoin(Paint.Join.MITER);
         canvas.drawPath(arrow, rim);
 
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        fill.setColor(0xFF00E676);
+        fill.setColor(fillColor);
         fill.setStyle(Paint.Style.FILL);
         canvas.drawPath(arrow, fill);
+    }
+
+    private static void drawFullTomTomRouteOverlay(Canvas canvas,
+                                                   int w,
+                                                   float hudBottom,
+                                                   float safeTop,
+                                                   float mapCenterX,
+                                                   float mapCenterY,
+                                                   double centerLat,
+                                                   double centerLon,
+                                                   double bearingDeg,
+                                                   double radiusMeters,
+                                                   List<OsmRouteMatcher.LatLonPoint> fullPolyline) {
+        if (fullPolyline == null || fullPolyline.size() < 2) return;
+
+        List<ProjectedPoint> projected = new ArrayList<>(fullPolyline.size());
+        for (OsmRouteMatcher.LatLonPoint ll : fullPolyline) {
+            projected.add(projectPoint(
+                    ll.lat, ll.lon,
+                    centerLat, centerLon, bearingDeg, radiusMeters,
+                    mapCenterX, mapCenterY, w * 0.50f
+            ));
+        }
+
+        Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
+        outline.setColor(0xFF0D2B4E);
+        outline.setStyle(Paint.Style.STROKE);
+        outline.setStrokeCap(Paint.Cap.ROUND);
+        outline.setStrokeJoin(Paint.Join.ROUND);
+        outline.setStrokeWidth(7.0f);
+
+        Paint inner = new Paint(Paint.ANTI_ALIAS_FLAG);
+        inner.setColor(0xFF29B6F6);
+        inner.setStyle(Paint.Style.STROKE);
+        inner.setStrokeCap(Paint.Cap.ROUND);
+        inner.setStrokeJoin(Paint.Join.ROUND);
+        inner.setStrokeWidth(4.0f);
+
+        Path path = new Path();
+        path.moveTo(projected.get(0).x, projected.get(0).y);
+        for (int i = 1; i < projected.size(); i++) {
+            path.lineTo(projected.get(i).x, projected.get(i).y);
+        }
+        canvas.drawPath(path, outline);
+        canvas.drawPath(path, inner);
+
+        ProjectedPoint endPt = projected.get(projected.size() - 1);
+        if (endPt.x >= -10f && endPt.x <= w + 10f && endPt.y >= hudBottom - 10f && endPt.y <= safeTop + 10f) {
+            ProjectedPoint dirRef = projected.get(projected.size() - 2);
+            for (int i = projected.size() - 2; i >= 0; i--) {
+                ProjectedPoint cand = projected.get(i);
+                if (Math.hypot(endPt.x - cand.x, endPt.y - cand.y) >= 3f) {
+                    dirRef = cand;
+                    break;
+                }
+            }
+            float angleRad = (float) Math.atan2(endPt.y - dirRef.y, endPt.x - dirRef.x);
+            if (Math.hypot(endPt.x - dirRef.x, endPt.y - dirRef.y) < 1f) {
+                angleRad = (float) (-Math.PI / 2.0);
+            }
+            drawTriangleArrowhead(canvas, endPt.x, endPt.y, angleRad, 6.0f, 0xFF0D2B4E, 0xFF29B6F6);
+        }
     }
 
     private static void drawDestinationPin(Canvas canvas, float x, float y) {
