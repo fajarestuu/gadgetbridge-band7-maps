@@ -68,19 +68,42 @@ public final class TomTomApiClient {
 
     private TomTomApiClient() {}
 
+    public enum TravelMode {
+        MOTORCYCLE("motorcycle"),
+        CAR("car");
+
+        public final String apiValue;
+
+        TravelMode(String apiValue) {
+            this.apiValue = apiValue;
+        }
+    }
+
     public static final class ResolvedDestination {
         public final boolean hasCoordinates;
         public final double lat;
         public final double lon;
         public final String label;
         public final String shareUrl;
+        @Nullable
+        public final TravelMode detectedTravelMode;
 
         public ResolvedDestination(boolean hasCoordinates, double lat, double lon, String label, String shareUrl) {
+            this(hasCoordinates, lat, lon, label, shareUrl, null);
+        }
+
+        public ResolvedDestination(boolean hasCoordinates,
+                                   double lat,
+                                   double lon,
+                                   String label,
+                                   String shareUrl,
+                                   @Nullable TravelMode detectedTravelMode) {
             this.hasCoordinates = hasCoordinates;
             this.lat = lat;
             this.lon = lon;
             this.label = label != null ? label.trim() : "";
             this.shareUrl = shareUrl != null ? shareUrl.trim() : "";
+            this.detectedTravelMode = detectedTravelMode;
         }
     }
 
@@ -146,11 +169,32 @@ public final class TomTomApiClient {
         }
     }
 
+    @Nullable
+    public static TravelMode detectTravelMode(@Nullable String rawInput) {
+        if (rawInput == null || rawInput.isEmpty()) return null;
+        String lower = rawInput.toLowerCase(Locale.US);
+        if (lower.contains("travelmode=two-wheeler")
+                || lower.contains("travelmode=two_wheeler")
+                || lower.contains("travelmode=motorcycle")
+                || lower.contains("dirflg=m")
+                || lower.contains("!3e9")) {
+            return TravelMode.MOTORCYCLE;
+        }
+        if (lower.contains("travelmode=driving")
+                || lower.contains("travelmode=car")
+                || lower.contains("dirflg=d")
+                || lower.contains("!3e0")) {
+            return TravelMode.CAR;
+        }
+        return null;
+    }
+
     public static ResolvedDestination parseSharedInput(@Nullable String rawInput) {
         if (rawInput == null || rawInput.trim().isEmpty()) {
-            return new ResolvedDestination(false, 0.0, 0.0, "", "");
+            return new ResolvedDestination(false, 0.0, 0.0, "", "", null);
         }
         String trimmed = rawInput.trim();
+        TravelMode detectedMode = detectTravelMode(trimmed);
 
         Matcher geoM = GEO_URI_PATTERN.matcher(trimmed);
         if (geoM.find()) {
@@ -173,32 +217,32 @@ public final class TomTomApiClient {
                     return new ResolvedDestination(true,
                             Double.parseDouble(innerCoord.group(1)),
                             Double.parseDouble(innerCoord.group(2)),
-                            label, trimmed);
+                            label, trimmed, detectedMode);
                 }
-                return new ResolvedDestination(false, 0.0, 0.0, label, trimmed);
+                return new ResolvedDestination(false, 0.0, 0.0, label, trimmed, detectedMode);
             }
-            return new ResolvedDestination(true, lat, lon, label.isEmpty() ? formatLatLon(lat, lon) : label, trimmed);
+            return new ResolvedDestination(true, lat, lon, label.isEmpty() ? formatLatLon(lat, lon) : label, trimmed, detectedMode);
         }
 
         Matcher bangM = BANG_3D4D_PATTERN.matcher(trimmed);
         if (bangM.find()) {
             double lat = Double.parseDouble(bangM.group(1));
             double lon = Double.parseDouble(bangM.group(2));
-            return new ResolvedDestination(true, lat, lon, extractSharedTitle(trimmed, lat, lon), extractUrl(trimmed));
+            return new ResolvedDestination(true, lat, lon, extractSharedTitle(trimmed, lat, lon), extractUrl(trimmed), detectedMode);
         }
 
         Matcher qCoordM = QUERY_COORD_PATTERN.matcher(trimmed);
         if (qCoordM.find()) {
             double lat = Double.parseDouble(qCoordM.group(1));
             double lon = Double.parseDouble(qCoordM.group(2));
-            return new ResolvedDestination(true, lat, lon, extractSharedTitle(trimmed, lat, lon), extractUrl(trimmed));
+            return new ResolvedDestination(true, lat, lon, extractSharedTitle(trimmed, lat, lon), extractUrl(trimmed), detectedMode);
         }
 
         Matcher atM = AT_COORD_PATTERN.matcher(trimmed);
         if (atM.find()) {
             double lat = Double.parseDouble(atM.group(1));
             double lon = Double.parseDouble(atM.group(2));
-            return new ResolvedDestination(true, lat, lon, extractSharedTitle(trimmed, lat, lon), extractUrl(trimmed));
+            return new ResolvedDestination(true, lat, lon, extractSharedTitle(trimmed, lat, lon), extractUrl(trimmed), detectedMode);
         }
 
         String shareUrl = extractUrl(trimmed);
@@ -212,7 +256,7 @@ public final class TomTomApiClient {
                 }
             }
         }
-        return new ResolvedDestination(false, 0.0, 0.0, label, shareUrl);
+        return new ResolvedDestination(false, 0.0, 0.0, label, shareUrl, detectedMode);
     }
 
     private static String extractUrl(String text) {
@@ -351,20 +395,44 @@ public final class TomTomApiClient {
         return null;
     }
 
+    public static String buildCalculateRouteUrl(double origLat,
+                                                double origLon,
+                                                double destLat,
+                                                double destLon,
+                                                String apiKey,
+                                                @Nullable TravelMode travelMode) throws IOException {
+        TravelMode mode = travelMode != null ? travelMode : TravelMode.MOTORCYCLE;
+        String extra = mode == TravelMode.MOTORCYCLE ? "&avoid=tollRoads" : "";
+        return String.format(
+                Locale.US,
+                "https://api.tomtom.com/routing/1/calculateRoute/%.6f,%.6f:%.6f,%.6f/json?key=%s&travelMode=%s%s&traffic=true&sectionType=traffic&instructionsType=text&language=id-ID&routeRepresentation=polyline&computeTravelTimeFor=all",
+                origLat, origLon, destLat, destLon,
+                URLEncoder.encode(apiKey.trim(), "UTF-8"),
+                mode.apiValue,
+                extra
+        );
+    }
+
     @Nullable
     public static TomTomRouteResult calculateRoute(double origLat,
                                                    double origLon,
                                                    double destLat,
                                                    double destLon,
                                                    String apiKey) throws IOException, JSONException {
+        return calculateRoute(origLat, origLon, destLat, destLon, apiKey, TravelMode.MOTORCYCLE);
+    }
+
+    @Nullable
+    public static TomTomRouteResult calculateRoute(double origLat,
+                                                   double origLon,
+                                                   double destLat,
+                                                   double destLon,
+                                                   String apiKey,
+                                                   @Nullable TravelMode travelMode) throws IOException, JSONException {
         if (apiKey == null || apiKey.trim().isEmpty()) {
             return null;
         }
-        String urlStr = String.format(
-                Locale.US,
-                "https://api.tomtom.com/routing/1/calculateRoute/%.6f,%.6f:%.6f,%.6f/json?key=%s&traffic=true&sectionType=traffic&instructionsType=text&language=id-ID&routeRepresentation=polyline&computeTravelTimeFor=all",
-                origLat, origLon, destLat, destLon, URLEncoder.encode(apiKey.trim(), "UTF-8")
-        );
+        String urlStr = buildCalculateRouteUrl(origLat, origLon, destLat, destLon, apiKey, travelMode);
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();

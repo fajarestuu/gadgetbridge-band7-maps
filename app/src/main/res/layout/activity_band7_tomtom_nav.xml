@@ -78,6 +78,20 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Travel mode toggle button (Motor / Mobil) -->
+    <Button
+        android:id="@+id/band7_nav_mode_btn"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="16dp"
+        android:layout_marginBottom="168dp"
+        android:backgroundTint="#1E88E5"
+        android:text="Motor • Non-Tol"
+        android:textAllCaps="false"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp" />
+
     <!-- Re-center button -->
     <Button
         android:id="@+id/band7_nav_recenter_btn"

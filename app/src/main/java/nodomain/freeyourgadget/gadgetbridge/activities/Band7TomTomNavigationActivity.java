@@ -86,12 +86,14 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
     private TextView trafficStatusView;
     private Button startBtn;
     private Button recenterBtn;
+    private Button modeBtn;
     private Button apiKeyBtn;
 
     private OsmOverpassClient osmClient;
     private TomTomApiClient.ResolvedDestination destination;
     private TomTomApiClient.TomTomRouteResult activeRoute;
     private Location currentLocation;
+    private TomTomApiClient.TravelMode travelMode = TomTomApiClient.TravelMode.MOTORCYCLE;
 
     private boolean navigating = false;
     private boolean arrivedNotified = false;
@@ -106,6 +108,7 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         osmClient = new OsmOverpassClient(this);
+        travelMode = Band7NavigationSession.getTomTomTravelMode();
 
         mapView = findViewById(R.id.band7_phone_map_view);
         tbtBanner = findViewById(R.id.band7_nav_tbt_banner);
@@ -117,7 +120,20 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
         trafficStatusView = findViewById(R.id.band7_nav_traffic_status);
         startBtn = findViewById(R.id.band7_nav_start_btn);
         recenterBtn = findViewById(R.id.band7_nav_recenter_btn);
+        modeBtn = findViewById(R.id.band7_nav_mode_btn);
         apiKeyBtn = findViewById(R.id.band7_nav_apikey_btn);
+
+        updateModeButtonUi();
+        modeBtn.setOnClickListener(v -> {
+            travelMode = (travelMode == TomTomApiClient.TravelMode.MOTORCYCLE)
+                    ? TomTomApiClient.TravelMode.CAR
+                    : TomTomApiClient.TravelMode.MOTORCYCLE;
+            Band7NavigationSession.setTomTomTravelMode(travelMode);
+            updateModeButtonUi();
+            if (destination != null && destination.hasCoordinates && currentLocation != null) {
+                resolveDestinationAndCalculateRoute();
+            }
+        });
 
         startBtn.setEnabled(false);
         startBtn.setOnClickListener(v -> {
@@ -132,6 +148,17 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
 
         updateDefaultDeviceBadge();
         handleIncomingIntent(getIntent());
+    }
+
+    private void updateModeButtonUi() {
+        if (modeBtn == null) return;
+        if (travelMode == TomTomApiClient.TravelMode.MOTORCYCLE) {
+            modeBtn.setText("Motor • Non-Tol");
+            modeBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF00897B));
+        } else {
+            modeBtn.setText("Mobil");
+            modeBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF1E88E5));
+        }
     }
 
     @Override
@@ -273,7 +300,13 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
                 return;
             }
             destination = resolved;
+            if (resolved.detectedTravelMode != null) {
+                travelMode = resolved.detectedTravelMode;
+                Band7NavigationSession.setTomTomTravelMode(travelMode);
+            }
+            final TomTomApiClient.TravelMode routeMode = travelMode;
             mainHandler.post(() -> {
+                updateModeButtonUi();
                 destTitleView.setText(resolved.label.isEmpty() ? "Tujuan Terpilih" : resolved.label);
                 mapView.setDestination(resolved.lat, resolved.lon);
             });
@@ -289,7 +322,7 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
             try {
                 TomTomApiClient.TomTomRouteResult route = TomTomApiClient.calculateRoute(
                         currentLocation.getLatitude(), currentLocation.getLongitude(),
-                        resolved.lat, resolved.lon, apiKey);
+                        resolved.lat, resolved.lon, apiKey, routeMode);
                 if (route == null) return;
                 activeRoute = route;
                 mainHandler.post(() -> {
@@ -419,10 +452,11 @@ public class Band7TomTomNavigationActivity extends AppCompatActivity implements 
             tbtDistanceView.setText("Rute ulang...");
             tbtInstructionView.setText("Menghitung rute baru TomTom");
             String apiKey = Band7NavigationSession.getTomTomApiKey(this, Band7NavigationSession.getDefaultNavigationDeviceMac());
+            final TomTomApiClient.TravelMode rerouteMode = travelMode;
             executor.execute(() -> {
                 try {
                     TomTomApiClient.TomTomRouteResult rerouted = TomTomApiClient.calculateRoute(
-                            loc.getLatitude(), loc.getLongitude(), destination.lat, destination.lon, apiKey);
+                            loc.getLatitude(), loc.getLongitude(), destination.lat, destination.lon, apiKey, rerouteMode);
                     if (rerouted != null) {
                         activeRoute = rerouted;
                         Band7NavigationSession.setTomTomRouteAndTraffic(

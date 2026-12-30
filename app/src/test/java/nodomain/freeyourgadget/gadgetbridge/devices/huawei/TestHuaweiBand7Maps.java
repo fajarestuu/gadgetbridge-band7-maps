@@ -427,4 +427,45 @@ public class TestHuaweiBand7Maps {
         assertTrue(sliced.pathPoints.size() >= 2);
         assertEquals(90.0, sliced.effectiveBearingDeg, 5.0);
     }
+
+    @Test
+    public void testTomTomTravelModeDetectionAndRouteUrl() throws Exception {
+        assertEquals(
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.TravelMode.MOTORCYCLE,
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.detectTravelMode(
+                        "https://www.google.com/maps/dir/?api=1&destination=-6.2,106.8&travelmode=two-wheeler"
+                )
+        );
+        assertEquals(
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.TravelMode.MOTORCYCLE,
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.detectTravelMode(
+                        "https://www.google.com/maps/dir/A/B/@-6.2,106.8,15z/data=!4m2!4m1!3e9"
+                )
+        );
+        assertEquals(
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.TravelMode.CAR,
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.detectTravelMode(
+                        "https://www.google.com/maps/dir/?api=1&destination=-6.2,106.8&travelmode=driving"
+                )
+        );
+        assertNull(
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.detectTravelMode(
+                        "https://www.google.com/maps/place/Monas/@-6.1754,106.8272,17z"
+                )
+        );
+
+        String motoUrl = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.buildCalculateRouteUrl(
+                -6.2, 106.8, -6.1754, 106.8272, "TEST_KEY",
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.TravelMode.MOTORCYCLE
+        );
+        assertTrue(motoUrl.contains("travelMode=motorcycle"));
+        assertTrue(motoUrl.contains("avoid=tollRoads"));
+
+        String carUrl = nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.buildCalculateRouteUrl(
+                -6.2, 106.8, -6.1754, 106.8272, "TEST_KEY",
+                nodomain.freeyourgadget.gadgetbridge.devices.huawei.maps.TomTomApiClient.TravelMode.CAR
+        );
+        assertTrue(carUrl.contains("travelMode=car"));
+        assertFalse(carUrl.contains("avoid=tollRoads"));
+    }
 }

@@ -106,6 +106,26 @@ public final class Band7NavigationSession {
                 .apply();
     }
 
+    public static TomTomApiClient.TravelMode getTomTomTravelMode() {
+        try {
+            String raw = GBApplication.getPrefs().getString(
+                    HuaweiConstants.PREF_BAND7_MAPS_TOMTOM_TRAVEL_MODE,
+                    TomTomApiClient.TravelMode.MOTORCYCLE.apiValue);
+            if (TomTomApiClient.TravelMode.CAR.apiValue.equalsIgnoreCase(raw)) {
+                return TomTomApiClient.TravelMode.CAR;
+            }
+        } catch (Throwable ignored) {
+        }
+        return TomTomApiClient.TravelMode.MOTORCYCLE;
+    }
+
+    public static void setTomTomTravelMode(TomTomApiClient.TravelMode mode) {
+        TomTomApiClient.TravelMode safe = mode != null ? mode : TomTomApiClient.TravelMode.MOTORCYCLE;
+        GBApplication.getPrefs().getPreferences().edit()
+                .putString(HuaweiConstants.PREF_BAND7_MAPS_TOMTOM_TRAVEL_MODE, safe.apiValue)
+                .apply();
+    }
+
     public static void setTomTomRouteAndTraffic(boolean active,
                                                 @Nullable List<OsmRouteMatcher.LatLonPoint> routePolyline,
                                                 @Nullable List<TrafficSegment> trafficSegments,
